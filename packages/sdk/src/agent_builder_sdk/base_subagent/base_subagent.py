@@ -36,7 +36,7 @@ from agent_builder_sdk.custom_types.orchestrator_agent_types import (
 from agent_builder_sdk.interfaces import AsyncBaseAgent, BaseAgent, StreamingCapable
 from agent_builder_sdk.metrics.metrics_config import MetricsConfig
 from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
-from agent_builder_sdk.utils import combine_tools, mcp_session_active
+from agent_builder_sdk.utils import _StripReplayedThinking, combine_tools, mcp_session_active
 
 if TYPE_CHECKING:
     # Type-only; the runtime import stays lazy inside the streaming methods so non-streaming
@@ -111,6 +111,7 @@ class _BaseSubagent(StrandsAgent):
             hooks=cast(List[Any], list(hooks)) if hooks else None,
             **kwargs,
         )
+        self.hooks.add_hook(_StripReplayedThinking())
 
         logger.info(
             f"BaseSubagent initialized: model={model_id if model is None else type(model).__name__}"

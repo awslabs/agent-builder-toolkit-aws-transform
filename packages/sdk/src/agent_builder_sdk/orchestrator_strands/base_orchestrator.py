@@ -71,7 +71,7 @@ if TYPE_CHECKING:
 from agent_builder_sdk.util.suggestions_manager import (
     begin_turn_scope as begin_suggestions_turn_scope,
 )
-from agent_builder_sdk.utils import combine_tools, mcp_session_active
+from agent_builder_sdk.utils import _StripReplayedThinking, combine_tools, mcp_session_active
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +228,7 @@ class _BaseOrchestrator(StrandsAgent):
             hooks=cast(List[Any], list(hooks)) if hooks else None,
             **kwargs,
         )
+        self.hooks.add_hook(_StripReplayedThinking())
 
         logger.info(f"Orchestrator initialized: model={model_id}")
 
