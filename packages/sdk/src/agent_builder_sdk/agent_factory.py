@@ -309,7 +309,7 @@ def create_default_orchestrator(
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
-            model is provided), for example Config(retries={"mode": "adaptive"}). A config that
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
@@ -368,7 +368,7 @@ def create_default_async_orchestrator(
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
-            model is provided), for example Config(retries={"mode": "adaptive"}). A config that
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
@@ -430,7 +430,7 @@ def create_default_orchestrator_with_subagent(
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
-            model is provided), for example Config(retries={"mode": "adaptive"}). A config that
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
@@ -515,7 +515,7 @@ def create_default_async_orchestrator_with_subagent(
         enable_prompt_caching: Turn on Bedrock prompt caching for the orchestrator's model (see
             AsyncBaseOrchestrator). Off by default.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
-            model is provided), for example Config(retries={"mode": "adaptive"}). A config that
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
         enable_platform_skills: Load the packaged platform-knowledge skills, add the
             read_platform_skill_file tool for their reference files, and append the
