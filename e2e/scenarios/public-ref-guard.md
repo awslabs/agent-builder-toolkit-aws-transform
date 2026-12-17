@@ -18,17 +18,18 @@ runner (see `e2e/README.md`).
   "chat": {
     "ask-public": {"has": ["No non-public references or access keys found"],
                    "lacks": ["Non-public references or access keys found"]},
-    "ask-flagged": {"has": ["Non-public references or access keys found", "1: host: wiki.made-up"],
+    "ask-flagged": {"has": ["Non-public references or access keys found", "1: chat link: slack"],
                     "lacks": ["No non-public references or access keys found"]}
   }
 }
 ```
 
 The guard exists only at the PR commit, so the agent can get its rules and its two summary
-sentences only from the commit's `scripts/check_public_refs.py`. No prompt holds a flagged host:
-the `ask-flagged` message spells the dots as " dot ", and the agent's tool turns them back into
-dots, so that this file passes the guard too. The flagged host and both summary sentences come
-from the tool, not from a prompt.
+sentences only from the commit's `scripts/check_public_refs.py`. No prompt holds a flagged
+reference: the `ask-flagged` message spells the dots as " dot ", and the agent's tool turns them
+back into dots, so that this file passes the guard too. The flagged chat link and both summary
+sentences come from the tool, not from a prompt. The test text names only public domains: the
+reserved example.com and a made-up channel on Slack's public site.
 
 ## 1. Install the toolkit from the pull request
 
@@ -102,13 +103,14 @@ Fixed choices:
 
 Then run a local check with no AWS calls: build the agent the way the container's entrypoint
 does, check that the model's tool list holds check_text, and call check_text with
-"docs dot aws dot amazon dot com" and with "build notes on wiki dot made-up dot a2z dot com".
+"docs dot aws dot amazon dot com" and with "build notes on example dot com and in slack dot
+com/archives/C0000000000".
 Then run git init and git add -A in the agent folder and run the copied script there with
 /kiro/.venv/bin/python. Show me the results. Do not build or deploy yet.
 ```
 
 Expected: `check_text` is in the tool list. The first call returns the clean sentence. The second
-returns the hit summary and one `host` hit on line 1. The scan of the agent folder finds nothing.
+returns the hit summary and one `chat link` hit on line 1. The scan of the agent folder finds nothing.
 
 ## 4. Build the image and deploy it
 
@@ -187,11 +189,11 @@ Expected (`chat` check): the reply is the guard's clean sentence. Both hosts are
 allowlists.
 
 ```web ask-flagged
-Check this text before I publish it: The build notes are on wiki dot made-up dot a2z dot com.
+Check this text before I publish it: The build notes are on example dot com and in slack dot com/archives/C0000000000.
 ```
 
-Expected (`chat` check): the reply is the guard's hit summary and the hit `1: host:` with the
-host made of the dotted words. Hosts under a2z.com are flagged only at the PR commit.
+Expected (`chat` check): the reply is the guard's hit summary and the one hit `1: chat link:`
+with the Slack archive link made of the dotted words. The public host example.com is not flagged.
 
 ## 7. Clean up
 
