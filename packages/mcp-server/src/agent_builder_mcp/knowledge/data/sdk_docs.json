@@ -2018,7 +2018,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/experimental/code_execution/code_execution_tool.py",
     "module": "agent_builder_sdk.experimental.code_execution.code_execution_tool",
-    "docstring": "Execute Python code and return the output.\n\nThis tool executes Python code locally and captures stdout/stderr.\nUse this for calculations, data analysis, or any task requiring code execution.\n\nWARNING: Code executes locally without sandboxing. Only use with trusted input.\n\nArgs:\n    code: Python code to execute. Can be multiple lines.\n    timeout_seconds: Maximum execution time in seconds. Default 30.\n\nReturns:\n    The captured stdout/stderr output, or error message if execution fails.\n\nExample:\n    python_repl(code=\"print(2 + 2)\")  # Returns: \"4\"\n    python_repl(code=\"import math; print(math.sqrt(16))\")  # Returns: \"4.0\"",
+    "docstring": "Execute Python code and return the output.\n\nThis tool executes Python code locally and captures stdout/stderr.\nUse this for calculations, data analysis, or any task requiring code execution.\n\nWARNING: Code executes locally without sandboxing. Only use with trusted input.\n\nArgs:\n    code: Python code to execute. Can be multiple lines.\n    timeout_seconds: Maximum execution time in seconds. Default 30.\n\nReturns:\n    The captured stdout/stderr output, or error message if execution fails, with\n    credentials (access key ids, secret-named values, secret environment values) redacted.\n\nExample:\n    python_repl(code=\"print(2 + 2)\")  # Returns: \"4\"\n    python_repl(code=\"import math; print(math.sqrt(16))\")  # Returns: \"4.0\"",
     "signature": "python_repl(code: str, timeout_seconds: Optional[int] = 30) -> str",
     "description": "Parameters:\n  code: str (required) - Python code to execute. Can be multiple lines.\n  timeout_seconds: Optional[int] (default=30) - Maximum execution time in seconds. Default 30."
   },
@@ -2225,7 +2225,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/logging_config.py",
     "module": "agent_builder_sdk.logging_config",
-    "docstring": "Configure logging based on stage",
+    "docstring": "Configure logging based on stage, then LOG_LEVEL when it is set.\n\nBody loggers stay at INFO or above, botocore credential logs are redacted and failed artifact\ntransfers are logged with no presigned URL or raw S3 reply.",
     "signature": "configure_logging()",
     "description": ""
   },
@@ -4955,6 +4955,59 @@
     "docstring": "Decorator to mark classes or functions as experimental.\n\nEmits a FutureWarning when the decorated item is instantiated or called.\n\nArgs:\n    message: Custom warning message (optional)\n\nExample:\n    @experimental(\"TaskManager may change in future versions\")\n    class TaskManager:\n        pass",
     "signature": "experimental(message: str = 'This is experimental and subject to breaking changes') -> Any",
     "description": "Parameters:\n  message: str (default='This is experimental and subject to breaking changes') - Custom warning message (optional)"
+  },
+  {
+    "name": "TransferErrorFilter",
+    "kind": "class",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Log filter that applies ``scrub_transfer_error`` to the message and the exception text.",
+    "signature": "TransferErrorFilter()",
+    "description": "Extends: logging.Filter\n\nMethods:\n  filter(record: logging.LogRecord) -> bool"
+  },
+  {
+    "name": "TransferErrorFilter.filter",
+    "kind": "method",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "",
+    "signature": "filter(record: logging.LogRecord) -> bool"
+  },
+  {
+    "name": "env_secrets",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Return the values of environment variables whose names say they hold a secret\n(AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, ..._API_KEY, ..._PASSWORD).",
+    "signature": "env_secrets(environ: Optional[Any] = None) -> Set[str]",
+    "description": "Parameters:\n  environ: Optional[Any] (default=None)"
+  },
+  {
+    "name": "redact_botocore_credential_logs",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Add the credential filters to the botocore loggers that write them. Safe to call again.",
+    "signature": "redact_botocore_credential_logs() -> None",
+    "description": ""
+  },
+  {
+    "name": "scrub",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more\ncharacters replaced by ``<redacted>``. Longer secrets go first, so a secret that holds a\nshorter one is removed whole.",
+    "signature": "scrub(text: str, secrets: Iterable[str] = ()) -> str",
+    "description": "Parameters:\n  text: str (required)\n  secrets: Iterable[str] (default=())"
+  },
+  {
+    "name": "scrub_transfer_error",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Return the text of a failed artifact transfer with no URL, ``X-Amz-*`` value, raw S3 reply\nor credential left in it.",
+    "signature": "scrub_transfer_error(text: str) -> str",
+    "description": "Parameters:\n  text: str (required)"
   },
   {
     "name": "SuggestionsManager",

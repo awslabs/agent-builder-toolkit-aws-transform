@@ -17,6 +17,7 @@ from typing import Optional
 from strands.tools import tool
 
 from agent_builder_sdk.util.decorators import experimental
+from agent_builder_sdk.util.redact import env_secrets, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,8 @@ def python_repl(
         timeout_seconds: Maximum execution time in seconds. Default 30.
 
     Returns:
-        The captured stdout/stderr output, or error message if execution fails.
+        The captured stdout/stderr output, or error message if execution fails, with
+        credentials (access key ids, secret-named values, secret environment values) redacted.
 
     Example:
         python_repl(code="print(2 + 2)")  # Returns: "4"
@@ -49,10 +51,13 @@ def python_repl(
     if not code or not code.strip():
         return "Error: No code provided"
 
+    # The code runs in this process, so it can print the process's own credentials.
+    secrets = env_secrets()
+
     logger.debug("=" * 50)
     logger.debug("PYTHON_REPL - CODE:")
     logger.debug("-" * 50)
-    for line in code.split("\n"):
+    for line in scrub(code, secrets).split("\n"):
         logger.debug("  %s", line)
     logger.debug("-" * 50)
 
@@ -83,7 +88,7 @@ def python_repl(
                 result += "\n"
             result += f"stderr: {stderr_output}"
 
-        output = result if result else "(no output)"
+        output = scrub(result, secrets) if result else "(no output)"
         logger.debug("PYTHON_REPL - RESULT:")
         logger.debug("-" * 50)
         for line in output.split("\n"):
@@ -106,4 +111,4 @@ def python_repl(
         if not error_msg:
             error_msg = f"{type(e).__name__}: {e}"
 
-        return f"Error: {error_msg}"
+        return scrub(f"Error: {error_msg}", secrets)
