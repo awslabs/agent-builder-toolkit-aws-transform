@@ -12,9 +12,19 @@ The AgentRuntimeServer automatically registers these default processors:
 
 - **HitlTaskProcessor**: Handles `HITL_TASK_STATUS_CHANGE` notifications for human-in-the-loop task updates
 - **OrchAgentStopProcessor**: Handles `ORCH_AGENT_STOP_EVENT` notifications for graceful orchestrator shutdown
+
+## Opt-in Processors
+
+- **JobStatusProcessor**: Handles `JOB_STATUS_CHANGE` notifications and runs a cleanup callback
+  when the job ends
+
+Pass `on_stop` to `OrchAgentStopProcessor` and `on_job_end` to `JobStatusProcessor` to release
+resources the agent holds (sandboxes, sessions, temporary files). Register them through the
+server's `notification_processors` option.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 
 from agent_builder_sdk.agentic_framework.agent_lifecycle import (
     get_subagent_instances,
@@ -25,6 +35,7 @@ from agent_builder_sdk.custom_types.notification_types import (
     AgentStatusChangeDetail,
     HitlTaskStatus,
     HitlTaskStatusChangeDetail,
+    JobStatusChangeDetail,
     Notification,
     OrchAgentStopEventDetail,
 )
@@ -34,6 +45,9 @@ from agent_builder_sdk.message_queue.interface import RequestPriority
 from .notifier import Notifier
 
 logger = logging.getLogger(__name__)
+
+# Job statuses after which the job does no more work.
+TERMINAL_JOB_STATUSES = frozenset({"COMPLETED", "FAILED", "STOPPED"})
 
 
 class HitlTaskProcessor:
@@ -94,10 +108,14 @@ class OrchAgentStopProcessor:
 
     Handles NotificationType.ORCH_AGENT_STOP_EVENT events. Performs graceful shutdown
     of all subagents and the orchestrator agent.
+
+    Args:
+        on_stop: Optional async callback that runs before the shutdown, to release resources
+            the agent holds. An error in it is logged and the shutdown goes on.
     """
 
-    def __init__(self):
-        pass  # No queue needed - performs direct shutdown operations
+    def __init__(self, on_stop: Callable[[], Awaitable[None]] | None = None):
+        self.on_stop = on_stop
 
     async def process(self, notification: Notification) -> dict[str, str]:
         logger.info("Processing agent stop event notification")
@@ -106,6 +124,12 @@ class OrchAgentStopProcessor:
         if not isinstance(detail, OrchAgentStopEventDetail):
             logger.warning("Invalid detail type for agent stop notification")
             return {"message": "Invalid agent stop notification detail"}
+
+        if self.on_stop is not None:
+            try:
+                await self.on_stop()
+            except Exception:
+                logger.exception("Agent stop callback failed; stopping the agent anyway")
 
         agent_instance_id = detail.orch_agent_instance_id
         subagents = get_subagent_instances(agent_instance_id)
@@ -121,6 +145,41 @@ class OrchAgentStopProcessor:
             "message": f"Stopped the orchestration agent and {stopped_count} subagent(s)",
             "agentInstanceId": agent_instance_id,
         }
+
+
+class JobStatusProcessor:
+    """Processor for job status change notifications.
+
+    Handles NotificationType.JOB_STATUS_CHANGE events. When the job reaches a terminal status
+    (COMPLETED, FAILED or STOPPED), runs ``on_job_end`` with that status. The platform can end a
+    job without an agent stop event, so put cleanup in both callbacks; it may run twice.
+
+    Args:
+        on_job_end: Optional async callback that gets the terminal job status. An error in it is
+            logged, not raised.
+    """
+
+    def __init__(self, on_job_end: Callable[[str], Awaitable[None]] | None = None):
+        self.on_job_end = on_job_end
+
+    async def process(self, notification: Notification) -> dict[str, str]:
+        detail = notification.detail
+        if not isinstance(detail, JobStatusChangeDetail):
+            logger.warning("Invalid detail type for job status notification")
+            return {"message": "Invalid job status notification detail"}
+
+        logger.info(f"Job status: {detail.old_status} -> {detail.new_status}")
+        if detail.new_status not in TERMINAL_JOB_STATUSES:
+            return {"message": "No processing needed"}
+
+        if self.on_job_end is not None:
+            try:
+                await self.on_job_end(detail.new_status)
+            except Exception:
+                logger.exception("Job end callback failed")
+                return {"message": f"Job {detail.new_status}: job end callback failed"}
+
+        return {"message": f"Job {detail.new_status}: job end processed"}
 
 
 class SubagentStatusChangeProcessor:

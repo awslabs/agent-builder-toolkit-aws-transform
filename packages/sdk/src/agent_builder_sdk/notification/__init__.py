@@ -6,6 +6,7 @@ __all__ = (
     "Notifier",
     "NotificationProcessor",
     "HitlTaskProcessor",
+    "JobStatusProcessor",
     "OrchAgentStopProcessor",
     "SubagentStatusChangeProcessor",
     "BaseJobDeletionProcessor",
@@ -16,4 +17,9 @@ from .hitl_notifier import HitlNotifier
 from .notification_handler import NotificationHandler
 from .notification_processor import NotificationProcessor
 from .notifier import Notifier
-from .processors import HitlTaskProcessor, OrchAgentStopProcessor, SubagentStatusChangeProcessor
+from .processors import (
+    HitlTaskProcessor,
+    JobStatusProcessor,
+    OrchAgentStopProcessor,
+    SubagentStatusChangeProcessor,
+)
