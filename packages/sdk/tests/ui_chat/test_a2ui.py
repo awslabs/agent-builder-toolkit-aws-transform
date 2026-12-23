@@ -243,6 +243,9 @@ def test_optional_item_keys_may_be_left_out():
         (_table([{"error": "timeout"}, *ROWS]), None),
         (_table(ROWS, columnDefinitions=[*COLS, {"id": "error", "header": "Error", "field": "error"}]), None),
         (_cards({"path": "/inventory/apps"}, header="name"), INVENTORY),
+        # An artifact image needs only the artifact ID, and a decorative image has empty alt text.
+        ({"component": "Image", "src": {"artifactId": "artifact-789"}, "alt": "Target network"}, None),
+        ({"component": "Image", "src": {"artifactId": "a", "workspaceId": "w", "jobId": "j"}, "alt": ""}, None),
     ],
 )
 def test_accepts_the_forms_the_catalog_and_the_docs_give(tree, data_model):
@@ -393,6 +396,13 @@ def test_relative_paths_are_valid_under_a_template():
         # A call names a catalog function. An unknown name is reported once.
         ({"component": "Box", "children": {"call": "concat", "args": {}}, "visible": {"call": "concat", "args": {}}}, None,
          ["unknown function 'concat' (catalog functions: add, and, ..."]),
+        # An image is an artifact reference with alt text: never a URL.
+        ({"component": "Image", "src": "https://example.com/a.png"}, None,
+         ["root: Image.src must be an object with keys artifactId, jobId, workspaceId", "root: Image is missing required prop 'alt'"]),
+        ({"component": "Image", "src": {"url": "https://example.com/a.png", "jobId": ["j"]}, "alt": "Diagram"}, None,
+         ["root: Image.src has no key 'url' (allowed: artifactId, jobId, workspaceId)",
+          "root: Image.src is missing 'artifactId'",
+          "root: Image.src.jobId is a component or a list; give text"]),
     ],
 )
 def test_rejects_the_forms_the_catalog_does_not_give(tree, data_model, issues):
