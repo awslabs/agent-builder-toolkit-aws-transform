@@ -47,7 +47,7 @@ full = [
     "agent-builder-agentic-mcp-aws-transform>=1.1",
     "agent-builder-mcp-aws-transform>=1.0",
 ]
-test = ["pytest", "pytest-asyncio"]
+test = ["pytest", "pytest-asyncio", "aws-opentelemetry-distro"]
 
 [project.scripts]
 agent-builder-sdk = "agent_builder_sdk.cli:run_main"
