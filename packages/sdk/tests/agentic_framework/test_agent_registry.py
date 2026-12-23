@@ -98,6 +98,17 @@ class TestCreateDownloadSkillUrl:
         assert call_args["skillName"] == "test-skill"
         assert "idempotencyToken" in call_args
         assert len(call_args["idempotencyToken"]) == 36  # UUID length
+        assert "version" not in call_args
+
+    def test_create_download_skill_url_with_version(self, agent_registry):
+        """Test that a chosen version is sent in the request."""
+        agent_registry.client.create_skill_download_url.return_value = {}
+
+        agent_registry.create_download_skill_url("test-skill", "my-token", version="1.2.0")
+
+        call_args = agent_registry.client.create_skill_download_url.call_args[1]
+        assert call_args["skillName"] == "test-skill"
+        assert call_args["version"] == "1.2.0"
 
 
 class TestDownloadSkill:
@@ -196,3 +207,44 @@ class TestDownloadSkill:
             # Should raise ValueError for zip slip attempt
             with pytest.raises(ValueError, match="Zip slip attack detected"):
                 agent_registry.download_skill("malicious-skill", temp_dir)
+
+    @mock.patch(
+        "agent_builder_sdk.agentic_framework.agent_registry.download_from_presigned_url"
+    )
+    def test_download_skill_with_version(self, mock_download, agent_registry):
+        """Test that download_skill passes the chosen version to the download URL request."""
+        agent_registry.client.create_skill_download_url.return_value = {}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            zip_source = os.path.join(temp_dir, "source.zip")
+            with zipfile.ZipFile(zip_source, "w") as zf:
+                zf.writestr("SKILL.md", "# Test Skill")
+
+            def mock_download_impl(response, dest_path):
+                import shutil
+
+                shutil.copy(zip_source, dest_path)
+
+            mock_download.side_effect = mock_download_impl
+
+            result = agent_registry.download_skill("test-skill", temp_dir, version="2.0.1")
+
+            assert os.path.exists(os.path.join(result, "SKILL.md"))
+            call_args = agent_registry.client.create_skill_download_url.call_args[1]
+            assert call_args["version"] == "2.0.1"
+
+    @pytest.mark.parametrize("skill_id", ["../escape", "a/b", "..", "", "x" * 101, None])
+    @mock.patch(
+        "agent_builder_sdk.agentic_framework.agent_registry.download_from_presigned_url"
+    )
+    def test_download_skill_rejects_unsafe_name(self, mock_download, agent_registry, skill_id):
+        """Test that a name outside the skill name pattern fails before any call or write."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dest = os.path.join(temp_dir, "dest")
+
+            with pytest.raises(ValueError, match="Invalid skill name"):
+                agent_registry.download_skill(skill_id, dest)
+
+            assert not os.path.exists(dest)
+        agent_registry.client.create_skill_download_url.assert_not_called()
+        mock_download.assert_not_called()
