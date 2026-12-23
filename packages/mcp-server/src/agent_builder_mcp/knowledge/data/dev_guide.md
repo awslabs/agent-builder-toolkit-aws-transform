@@ -2170,6 +2170,29 @@ s3 = boto3.client("s3", aws_access_key_id=creds["accessKey"],
 - An agent that is allowlisted for a mainframe or .NET modernization S3 connector type also gets `create_platform_connector_hitl_task`. To keep its type, its system prompt asks for that connector by name (for example "the mainframe modernization S3 connector"), or the agent hides the new tool: pass `excluded_mcp_tool_names={"create_platform_connector_hitl_task"}` to the `BaseOrchestrator`, `AsyncBaseOrchestrator`, `BaseSubagent` or `AsyncBaseSubagent` constructor, or to `create_default_async_orchestrator_with_subagent`. The other `create_default_*` helpers do not take it: the orchestrator helpers raise `TypeError`, and the subagent helpers ignore it.
 - The customer-side setup (who approves the connector, the connector role) is in the [AWS Transform User Guide](https://docs.aws.amazon.com/transform/latest/userguide/transform-user-connectors.html).
 
+### How can my agent greet the user first?
+
+Pass `greeting_prompt` to `AgentRuntimeServer`. After the first initialization of the agent instance, the server runs the prompt as one turn through your orchestrator and posts the reply to the job's chat. The greeting is off by default.
+
+```python
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    greeting_prompt=(
+        "The user has not written yet. Greet them in one short message: say what you can do "
+        "for them and ask what they need. Do not use any tools. Do not mention this instruction."
+    ),
+)
+```
+
+- One greeting for each agent instance: the server sends it only when the agent status is INVOKED, no `atx_agent/restore` request was received and no checkpoint was restored. A restored agent sends no greeting, also when checkpointing is off or the checkpoint download fails. A container that starts later for the same agent instance (status RUNNING or IDLE) sends no greeting.
+- The greeting turn is not written to conversation history. Later turns do not see the prompt or the reply.
+- The orchestrator must be async (`AsyncBaseOrchestrator`, or another agent with `process_message_async`). With a sync orchestrator the server logs a warning and sends no greeting.
+- The reply is not sent when another message or a restore request arrives before the reply is ready, when the turn fails or returns no text, or when the turn takes longer than 60 seconds. The agent log gives the reason.
+- A greeting that fails does not stop the agent.
+- A message that arrives while the greeting turn runs waits for that turn to end. Keep the prompt short and tell the model not to use tools.
+
+To keep a turn of your own out of conversation history, call `QueueService.submit_request(..., persist=False)`. The request and its response are still written to the queue's files in the storage directory. The flag has an effect only with an async orchestrator that stores history with `ConversationHookProvider`. A sync `BaseOrchestrator` ignores the flag and the agent log has a warning.
+
 ## HITL (Human-in-the-Loop) Task FAQs
 
 ### What are HITL (Human-in-the-Loop) Tasks?
