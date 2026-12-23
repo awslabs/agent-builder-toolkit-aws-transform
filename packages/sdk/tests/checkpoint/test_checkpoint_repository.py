@@ -470,6 +470,43 @@ class TestCreateCheckpointRepository:
                 assert zf.read("test.txt") == b"test content"
                 assert zf.read("non_empty/file.txt") == b"content"
 
+    def test_create_zip_skips_file_removed_during_walk(self, checkpoint_repository, tmp_path):
+        """A file removed between the type check and the size read is left out."""
+        (tmp_path / "keep.txt").write_text("keep")
+        gone = tmp_path / "gone.txt"
+        gone.write_text("gone")
+        real_is_file = Path.is_file
+
+        def is_file_then_remove(path: Path) -> bool:
+            result = real_is_file(path)
+            if path == gone:
+                path.unlink()
+            return result
+
+        with patch.object(Path, "is_file", is_file_then_remove):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+
+    def test_create_zip_skips_file_removed_before_write(self, checkpoint_repository, tmp_path):
+        """A file removed after the walk and before it is zipped is left out."""
+        (tmp_path / "keep.txt").write_text("keep")
+        gone = tmp_path / "gone.txt"
+        gone.write_text("gone")
+        real_write = zipfile.ZipFile.write
+
+        def remove_then_write(zf: zipfile.ZipFile, filename: Any, *args: Any, **kwargs: Any):
+            if Path(filename) == gone:
+                gone.unlink()
+            return real_write(zf, filename, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "write", remove_then_write):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+
     def test_create_zip_from_nonexistent_path(self, checkpoint_repository):
         """Test ZIP creation from non-existent path returns None."""
         nonexistent_path = "/path/that/does/not/exist"
