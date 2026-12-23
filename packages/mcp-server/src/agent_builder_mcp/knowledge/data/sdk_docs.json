@@ -3040,13 +3040,30 @@
     "signature": "async process(notification: Notification) -> dict[str, str]"
   },
   {
+    "name": "JobStatusProcessor",
+    "kind": "class",
+    "file": "agent_builder_sdk/notification/processors.py",
+    "module": "agent_builder_sdk.notification.processors",
+    "docstring": "Processor for job status change notifications.\n\nHandles NotificationType.JOB_STATUS_CHANGE events. When the job reaches a terminal status\n(COMPLETED, FAILED or STOPPED), runs ``on_job_end`` with that status. The platform can end a\njob without an agent stop event, so put cleanup in both callbacks; it may run twice.\n\nArgs:\n    on_job_end: Optional async callback that gets the terminal job status. An error in it is\n        logged, not raised.",
+    "signature": "JobStatusProcessor(on_job_end: Callable[[str], Awaitable[None]] | None = None)",
+    "description": "Parameters:\n  on_job_end: Callable[[str], Awaitable[None]] | None (default=None) - Optional async callback that gets the terminal job status. An error in it is logged, not raised.\n\nMethods:\n  async process(notification: Notification) -> dict[str, str]"
+  },
+  {
+    "name": "JobStatusProcessor.process",
+    "kind": "method",
+    "file": "agent_builder_sdk/notification/processors.py",
+    "module": "agent_builder_sdk.notification.processors",
+    "docstring": "",
+    "signature": "async process(notification: Notification) -> dict[str, str]"
+  },
+  {
     "name": "OrchAgentStopProcessor",
     "kind": "class",
     "file": "agent_builder_sdk/notification/processors.py",
     "module": "agent_builder_sdk.notification.processors",
-    "docstring": "Default processor for orchestrator agent stop event notifications.\n\nHandles NotificationType.ORCH_AGENT_STOP_EVENT events. Performs graceful shutdown\nof all subagents and the orchestrator agent.",
-    "signature": "OrchAgentStopProcessor()",
-    "description": "Methods:\n  async process(notification: Notification) -> dict[str, str]"
+    "docstring": "Default processor for orchestrator agent stop event notifications.\n\nHandles NotificationType.ORCH_AGENT_STOP_EVENT events. Performs graceful shutdown\nof all subagents and the orchestrator agent.\n\nArgs:\n    on_stop: Optional async callback that runs before the shutdown, to release resources\n        the agent holds. An error in it is logged and the shutdown goes on.",
+    "signature": "OrchAgentStopProcessor(on_stop: Callable[[], Awaitable[None]] | None = None)",
+    "description": "Parameters:\n  on_stop: Callable[[], Awaitable[None]] | None (default=None) - Optional async callback that runs before the shutdown, to release resources the agent holds. An error in it is logged and the shutdown goes on.\n\nMethods:\n  async process(notification: Notification) -> dict[str, str]"
   },
   {
     "name": "OrchAgentStopProcessor.process",
