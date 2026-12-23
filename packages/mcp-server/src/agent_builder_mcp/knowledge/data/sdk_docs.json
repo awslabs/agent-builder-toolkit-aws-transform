@@ -3074,6 +3074,15 @@
     "signature": "async process(notification: Notification) -> dict[str, str]"
   },
   {
+    "name": "strip_tool_payloads",
+    "kind": "function",
+    "file": "agent_builder_sdk/observability/tool_payloads.py",
+    "module": "agent_builder_sdk.observability.tool_payloads",
+    "docstring": "Leave MCP tool arguments, results and error text off spans when\n``ATX_OTEL_STRIP_TOOL_PAYLOADS`` is ``true``.\n\nPatches the ADOT MCP instrumentation. A tool span then has no ``gen_ai.tool.call.result``\nand no ``gen_ai.tool.call.arguments``. An error span keeps its status code, ``error.type``\nand the exception type, but not the exception message. Call it once at process start, before\nthe first MCP call. A second call does nothing.\n\nArgs:\n    kept_arguments: Tool name to the top-level argument names kept on that tool's span, for\n        arguments that a trace dashboard needs, for example ``{\"update_status\": [\"status\"]}``.\n        Every other argument is dropped. Default: drop all arguments.\n\nReturns:\n    True when the patch is in place, False when the flag is off.\n\nRaises:\n    ImportError, AttributeError, TypeError: the flag is on but the installed ADOT has no MCP\n        helpers of the expected names and parameters. Do not start the process then: the\n        payloads would be exported.",
+    "signature": "strip_tool_payloads(kept_arguments: Optional[Mapping[str, Collection[str]]] = None) -> bool",
+    "description": "Parameters:\n  kept_arguments: Optional[Mapping[str, Collection[str]]] (default=None) - Tool name to the top-level argument names kept on that tool's span, for"
+  },
+  {
     "name": "get_trace_attributes",
     "kind": "function",
     "file": "agent_builder_sdk/observability/trace_helper.py",
