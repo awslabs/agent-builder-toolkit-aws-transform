@@ -606,6 +606,28 @@ AreaChart requires all area series to share the same x values in the same order 
 Display-only — no data binding or user interaction. Safe for inline
 `atx-a2ui` surfaces.
 
+### Artifact Image
+
+Use `Image` to show a PNG, JPEG, or GIF that is stored as an artifact.
+
+```json
+{
+  "id": "architecture-image",
+  "component": "Image",
+  "src": {"artifactId": "artifact-789"},
+  "alt": "Target network with three application VPCs"
+}
+```
+
+- `src` (object, required): `artifactId` (string, required), and `workspaceId` and `jobId`
+  (string, optional). Leave out `workspaceId` and `jobId` for an artifact of the current
+  conversation; give them only when you know they are its IDs. The WebApp rejects any other scope.
+- `alt` (DynamicString, required): what the image shows. `""` only for a decorative image.
+- No URL or data URL: the WebApp fetches and checks the artifact before it renders the image.
+- The image keeps its aspect ratio and is never wider than its container.
+- Display-only — no data binding or user interaction. Safe for inline
+  `atx-a2ui` surfaces.
+
 ### Mermaid Diagram
 
 Use `MermaidDiagram` to render architecture diagrams, flowcharts, sequence diagrams, ER diagrams, and other Mermaid-supported diagram types from plain text syntax. The diagram type is inferred from the content — no need to specify it separately.

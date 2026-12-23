@@ -100,6 +100,7 @@ Read these with `read_platform_skill_file(skill_name="a2ui-rendering", path=...)
 | Alerts/status | `Alert`, `StatusIndicator` |
 | Charts | `BarChart`, `LineChart`, `AreaChart`, `PieChart`, `MixedLineBarChart` |
 | Diagrams | `MermaidDiagram` |
+| Artifact images | `Image` with a PNG, JPEG, or GIF artifact |
 | Layout | `ColumnLayout`, `Grid`, `SpaceBetween` |
 | Side panel | `SidePanelContent`, `SidePanelContainer` |
 | Actions | `Button`, `ButtonDropdown`, `CopyToClipboard` |
@@ -121,6 +122,25 @@ exist in the catalog.
 ```
 
 Use ordinary ASCII spaces for Mermaid indentation, never non-breaking spaces (`U+00A0`).
+
+### Artifact Images
+
+Use `Image` only for a PNG, JPEG, or GIF that is stored as an artifact. The WebApp fetches and
+checks the artifact, then renders it. Never give a URL or a data URL.
+
+```json
+{
+  "component": "Image",
+  "src": {"artifactId": "artifact-789"},
+  "alt": "Target network with three application VPCs"
+}
+```
+
+`artifactId` alone is enough for an artifact of the current conversation, so leave out
+`workspaceId` and `jobId`. Give them only when you know they are the IDs of the current
+conversation; never make them up, because the WebApp rejects a scope that is not the current one.
+Write `alt` text that tells what the image shows; use `""` only for a decorative image. The image
+keeps its aspect ratio and is never wider than its container.
 
 ## Data Collection Pattern
 
@@ -275,6 +295,7 @@ path has an initial value. You still own:
 2. Every string inside the surface is literal plain text. No HTML or Markdown in component
    props or bound display values; use catalog components for headings, emphasis, and layout.
 3. Use `SpaceBetween` for vertical layouts and `ColumnLayout` (inside a `Container`) for grids.
+4. Every `Image` names a PNG, JPEG, or GIF artifact and has `alt` text that tells what it shows.
 
 ## Surface ID Convention
 

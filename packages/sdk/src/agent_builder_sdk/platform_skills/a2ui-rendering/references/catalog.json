@@ -1807,6 +1807,34 @@
         }
       }
     },
+    "Image": {
+      "description": "Shows a PNG, JPEG, or GIF image that is stored as an artifact. The WebApp fetches and checks the artifact before it renders the image. URLs and data URLs are not supported. Display-only.",
+      "props": {
+        "src": {
+          "type": "object",
+          "required": true,
+          "description": "The image artifact. artifactId alone is enough for an artifact of the current conversation; give workspaceId and jobId only when you know they are the IDs of the current conversation.",
+          "properties": {
+            "artifactId": {
+              "type": "string",
+              "required": true
+            },
+            "workspaceId": {
+              "type": "string"
+            },
+            "jobId": {
+              "type": "string"
+            }
+          }
+        },
+        "alt": {
+          "type": "DynamicString",
+          "required": true,
+          "description": "Text that tells what the image shows. Use an empty string only for a decorative image."
+        }
+      },
+      "notes": "The image keeps its aspect ratio. It shows at its natural size, and at most at the width of its container."
+    },
     "Popover": {
       "description": "Contextual overlay shown on click or hover. Use for help text, additional info, or small interactive content.",
       "props": {
@@ -2365,7 +2393,8 @@
     "Icon": "No basic-catalog equivalent \u2014 Cloudscape extension. Displays named icons.",
     "Popover": "No basic-catalog equivalent \u2014 Cloudscape extension. Contextual overlay for help text.",
     "MixedLineBarChart": "No basic-catalog equivalent \u2014 Cloudscape extension. Combined bar + line chart.",
-    "MermaidDiagram": "No basic-catalog equivalent \u2014 Cloudscape extension. Renders Mermaid diagram syntax (flowchart, sequence, ER, etc.) as SVG."
+    "MermaidDiagram": "No basic-catalog equivalent \u2014 Cloudscape extension. Renders Mermaid diagram syntax (flowchart, sequence, ER, etc.) as SVG.",
+    "Image": "Image, with an artifact reference as src instead of a URL."
   },
   "universalProps": {
     "visible": {
