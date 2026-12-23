@@ -307,14 +307,19 @@ class CheckpointRepository:
             files: list[Path] = []
             empty_dirs: list[Path] = []
             input_bytes = 0
+            # The agent can write to the tree while it is zipped. A path that is gone when
+            # it is read (for example a temporary file renamed over its target) is skipped.
             for file_path in source.rglob("*"):
-                if file_path.is_file():
-                    files.append(file_path)
-                    input_bytes += file_path.stat().st_size
-                elif file_path.is_dir() and not any(file_path.iterdir()):
-                    # Only add empty directories (non-empty ones are implicitly
-                    # created by their files).
-                    empty_dirs.append(file_path)
+                try:
+                    if file_path.is_file():
+                        input_bytes += file_path.stat().st_size
+                        files.append(file_path)
+                    elif file_path.is_dir() and not any(file_path.iterdir()):
+                        # Only add empty directories (non-empty ones are implicitly
+                        # created by their files).
+                        empty_dirs.append(file_path)
+                except FileNotFoundError:
+                    continue
 
             if not files:
                 logger.warning(
@@ -326,7 +331,10 @@ class CheckpointRepository:
             zip_buffer = BytesIO()
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 for file_path in files:
-                    zip_file.write(file_path, file_path.relative_to(source))
+                    try:
+                        zip_file.write(file_path, file_path.relative_to(source))
+                    except FileNotFoundError:
+                        continue
                 for dir_path in empty_dirs:
                     zip_file.writestr(str(dir_path.relative_to(source)) + "/", "")
             zip_content = zip_buffer.getvalue()
