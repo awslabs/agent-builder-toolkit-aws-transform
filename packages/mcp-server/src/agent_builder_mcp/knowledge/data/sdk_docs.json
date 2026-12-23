@@ -122,9 +122,9 @@
     "kind": "function",
     "file": "agent_builder_sdk/agent_factory.py",
     "module": "agent_builder_sdk.agent_factory",
-    "docstring": "Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.\n\nThis function creates a fully-featured orchestrator with:\n- Episodic memory for storing agent experiences\n- Conversation tracking across multiple sources\n- Memory tools for agent self-reflection\n- Lifecycle hooks for conversation and memory events\n- Subagent tools for communication and discovery (mocked)\n- Agent skills support via Strands AgentSkills plugin (when enable_skills=True)\n- Experimental code execution support (when enable_code_execution=True)\n\nArgs:\n    system_prompt: Custom system prompt for the orchestrator\n    mcp_client: Optional MCP client for tool integration\n    storage_dir: Directory for agent data storage\n    custom_tools: Optional list of additional custom tools to add to the orchestrator\n    model_id: Optional model ID for Bedrock inference\n    model: Optional Strands Model instance or model ID string (takes precedence over model_id)\n    with_base_guardrails: Whether to add base guardrail prompts\n    trace_attributes: Optional trace attributes for observability\n    excluded_mcp_tool_names: Set of MCP tool names to exclude\n    metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)\n    enable_skills: Enable agent skills via the Strands AgentSkills plugin.\n        When True, creates an AgentSkills plugin that registers a skills tool\n        and auto-injects skill metadata into the system prompt.\n    skills_dir: Directory containing skills. If None, uses STRANDS_SKILLS_DIR env var\n        or defaults to ./skills\n    enable_code_execution: Enable experimental local Python code execution tool.\n        WARNING: Code executes locally without sandboxing. Use with caution.\n        For sandboxed execution, AgentCore Code Interpreter integration is planned.\n    enable_blank_reply_continuation: Ask the model once more for its reply when a turn ends\n        empty right after tool results (see BlankReplyHookProvider).\n    enable_prompt_caching: Turn on Bedrock prompt caching for the orchestrator's model (see\n        AsyncBaseOrchestrator). Off by default.\n\nReturns:\n    Configured AsyncBaseOrchestrator instance with memory, hooks, and tools\n\nExample:\n    # Enable skills and code execution\n    agent = create_default_async_orchestrator_with_subagent(\n        system_prompt=\"You are a helpful assistant.\",\n        enable_skills=True,\n        skills_dir=\"./my_skills\",\n        enable_code_execution=True,\n    )",
-    "signature": "create_default_async_orchestrator_with_subagent(system_prompt: str, mcp_client: Optional[MCPClient] = None, storage_dir: str = '/tmp/orchestrator_agent', custom_tools: Optional[list[Any]] = None, model_id: str = 'anthropic.claude-sonnet-4-5-20250929-v1:0', model: Union[Model, str, None] = None, with_base_guardrails: bool = False, trace_attributes: Optional[dict[str, Any]] = None, excluded_mcp_tool_names: Optional[Set[str]] = None, metrics_config: Optional[MetricsConfig] = None, enable_skills: bool = False, skills_dir: Optional[str] = None, enable_code_execution: bool = False, locale: Optional[str] = None, conversation_repository: Optional[FileMultiSourceConversationRepository] = None, memory_manager: Optional[MemoryManager] = None, enable_blank_reply_continuation: bool = False, enable_prompt_caching: bool = False, boto_client_config: Optional[BotocoreConfig] = None) -> AsyncBaseOrchestrator",
-    "description": "Parameters:\n  system_prompt: str (required) - Custom system prompt for the orchestrator\n  mcp_client: Optional[MCPClient] (default=None) - Optional MCP client for tool integration\n  storage_dir: str (default='/tmp/orchestrator_agent') - Directory for agent data storage\n  custom_tools: Optional[list[Any]] (default=None) - Optional list of additional custom tools to add to the orchestrator\n  model_id: str (default='anthropic.claude-sonnet-4-5-20250929-v1:0') - Optional model ID for Bedrock inference\n  model: Union[Model, str, None] (default=None) - Optional Strands Model instance or model ID string (takes precedence over model_id)\n  with_base_guardrails: bool (default=False) - Whether to add base guardrail prompts\n  trace_attributes: Optional[dict[str, Any]] (default=None) - Optional trace attributes for observability\n  excluded_mcp_tool_names: Optional[Set[str]] (default=None) - Set of MCP tool names to exclude\n  metrics_config: Optional[MetricsConfig] (default=None) - Optional MetricsConfig for CloudWatch metrics (default: disabled)\n  enable_skills: bool (default=False) - Enable agent skills via the Strands AgentSkills plugin. When True, creates an AgentSkills plugin that registers a skills tool and auto-injects skill metadata into the system prompt.\n  skills_dir: Optional[str] (default=None) - Directory containing skills. If None, uses STRANDS_SKILLS_DIR env var or defaults to ./skills\n  enable_code_execution: bool (default=False) - Enable experimental local Python code execution tool.\n  locale: Optional[str] (default=None)\n  conversation_repository: Optional[FileMultiSourceConversationRepository] (default=None)\n  memory_manager: Optional[MemoryManager] (default=None)\n  enable_blank_reply_continuation: bool (default=False) - Ask the model once more for its reply when a turn ends empty right after tool results (see BlankReplyHookProvider).\n  enable_prompt_caching: bool (default=False) - Turn on Bedrock prompt caching for the orchestrator's model (see AsyncBaseOrchestrator). Off by default.\n  boto_client_config: Optional[BotocoreConfig] (default=None)"
+    "docstring": "Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.\n\nThis function creates a fully-featured orchestrator with:\n- Episodic memory for storing agent experiences\n- Conversation tracking across multiple sources\n- Memory tools for agent self-reflection\n- Lifecycle hooks for conversation and memory events\n- Subagent tools for communication and discovery (mocked)\n- Agent skills support via Strands AgentSkills plugin (when enable_skills=True)\n- Experimental code execution support (when enable_code_execution=True)\n\nArgs:\n    system_prompt: Custom system prompt for the orchestrator\n    mcp_client: Optional MCP client for tool integration\n    storage_dir: Directory for agent data storage\n    custom_tools: Optional list of additional custom tools to add to the orchestrator\n    model_id: Optional model ID for Bedrock inference\n    model: Optional Strands Model instance or model ID string (takes precedence over model_id)\n    with_base_guardrails: Whether to add base guardrail prompts\n    trace_attributes: Optional trace attributes for observability\n    excluded_mcp_tool_names: Set of MCP tool names to exclude\n    metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)\n    enable_skills: Enable agent skills via the Strands AgentSkills plugin.\n        When True, creates an AgentSkills plugin that registers a skills tool\n        and auto-injects skill metadata into the system prompt.\n    skills_dir: Directory containing skills. If None, uses STRANDS_SKILLS_DIR env var\n        or defaults to ./skills\n    enable_code_execution: Enable experimental local Python code execution tool.\n        WARNING: Code executes locally without sandboxing. Use with caution.\n        For sandboxed execution, AgentCore Code Interpreter integration is planned.\n    enable_blank_reply_continuation: Ask the model once more for its reply when a turn ends\n        empty right after tool results (see BlankReplyHookProvider).\n    enable_prompt_caching: Turn on Bedrock prompt caching for the orchestrator's model (see\n        AsyncBaseOrchestrator). Off by default.\n    enable_platform_skills: Load the packaged platform-knowledge skills, add the\n        read_platform_skill_file tool for their reference files, and append the\n        platform-skills contract to the system prompt. For agents running inside an\n        AWS Transform job; off by default.\n        USE WITH CAUTION: this also rewrites the system prompt (the contract is appended to\n        whatever system_prompt you pass). The contract tells the model that the job plan,\n        job status, worklog, HITL and artifact tools are available, so pass an mcp_client\n        that serves them. A warning is logged, and the contract is still appended, when a\n        tool that the contract's rules need is in excluded_mcp_tool_names or no mcp_client\n        is given, unless a tool of the same name is in custom_tools. The tools that the\n        mcp_client itself serves are not checked.\n        The mcp_client is not enough for uploads: the artifact tools take the path of a\n        local file and the base64 SHA-256 digest of its bytes, and no tool of this agent\n        writes a file or computes a digest. The contract makes an upload mandatory for\n        each result the user receives and for each approval summary, so also set\n        enable_code_execution=True (not sandboxed) or pass a tool in custom_tools that\n        does both. This is not checked and gives no warning.\n        With enable_skills also set, a skill in skills_dir replaces the packaged skill of\n        the same name. read_platform_skill_file never reads skills_dir: for a replaced\n        skill it still returns the packaged skill's reference files, so put the reference\n        text of a replacing skill in its SKILL.md.\n\nReturns:\n    Configured AsyncBaseOrchestrator instance with memory, hooks, and tools\n\nExample:\n    # Enable skills and code execution\n    agent = create_default_async_orchestrator_with_subagent(\n        system_prompt=\"You are a helpful assistant.\",\n        enable_skills=True,\n        skills_dir=\"./my_skills\",\n        enable_code_execution=True,\n    )",
+    "signature": "create_default_async_orchestrator_with_subagent(system_prompt: str, mcp_client: Optional[MCPClient] = None, storage_dir: str = '/tmp/orchestrator_agent', custom_tools: Optional[list[Any]] = None, model_id: str = 'anthropic.claude-sonnet-4-5-20250929-v1:0', model: Union[Model, str, None] = None, with_base_guardrails: bool = False, trace_attributes: Optional[dict[str, Any]] = None, excluded_mcp_tool_names: Optional[Set[str]] = None, metrics_config: Optional[MetricsConfig] = None, enable_skills: bool = False, skills_dir: Optional[str] = None, enable_code_execution: bool = False, locale: Optional[str] = None, conversation_repository: Optional[FileMultiSourceConversationRepository] = None, memory_manager: Optional[MemoryManager] = None, enable_blank_reply_continuation: bool = False, enable_prompt_caching: bool = False, boto_client_config: Optional[BotocoreConfig] = None, enable_platform_skills: bool = False) -> AsyncBaseOrchestrator",
+    "description": "Parameters:\n  system_prompt: str (required) - Custom system prompt for the orchestrator\n  mcp_client: Optional[MCPClient] (default=None) - Optional MCP client for tool integration\n  storage_dir: str (default='/tmp/orchestrator_agent') - Directory for agent data storage\n  custom_tools: Optional[list[Any]] (default=None) - Optional list of additional custom tools to add to the orchestrator\n  model_id: str (default='anthropic.claude-sonnet-4-5-20250929-v1:0') - Optional model ID for Bedrock inference\n  model: Union[Model, str, None] (default=None) - Optional Strands Model instance or model ID string (takes precedence over model_id)\n  with_base_guardrails: bool (default=False) - Whether to add base guardrail prompts\n  trace_attributes: Optional[dict[str, Any]] (default=None) - Optional trace attributes for observability\n  excluded_mcp_tool_names: Optional[Set[str]] (default=None) - Set of MCP tool names to exclude\n  metrics_config: Optional[MetricsConfig] (default=None) - Optional MetricsConfig for CloudWatch metrics (default: disabled)\n  enable_skills: bool (default=False) - Enable agent skills via the Strands AgentSkills plugin. When True, creates an AgentSkills plugin that registers a skills tool and auto-injects skill metadata into the system prompt.\n  skills_dir: Optional[str] (default=None) - Directory containing skills. If None, uses STRANDS_SKILLS_DIR env var or defaults to ./skills\n  enable_code_execution: bool (default=False) - Enable experimental local Python code execution tool.\n  locale: Optional[str] (default=None)\n  conversation_repository: Optional[FileMultiSourceConversationRepository] (default=None)\n  memory_manager: Optional[MemoryManager] (default=None)\n  enable_blank_reply_continuation: bool (default=False) - Ask the model once more for its reply when a turn ends empty right after tool results (see BlankReplyHookProvider).\n  enable_prompt_caching: bool (default=False) - Turn on Bedrock prompt caching for the orchestrator's model (see AsyncBaseOrchestrator). Off by default.\n  boto_client_config: Optional[BotocoreConfig] (default=None)\n  enable_platform_skills: bool (default=False) - Load the packaged platform-knowledge skills, add the read_platform_skill_file tool for their reference files, and append the platform-skills contract to the system prompt. For agents running inside an AWS Transform job; off by default."
   },
   {
     "name": "create_default_async_subagent",
@@ -161,6 +161,15 @@
     "docstring": "Create a BaseSubagent instance with minimal configuration.\n\nThis function creates a lightweight subagent without memory or conversation tracking.\n\nIf your application has a running asyncio event loop, then use create_default_async_subagent\ninstead. See BaseSubagent's documentation.\n\nArgs:\n    mcp_client: Optional MCP client for tool integration\n    system_prompt: Custom system prompt, defaults to simple assistant prompt\n    model: Optional Strands Model instance or model ID string\n    custom_tools: Optional list of additional custom tools to add to the subagent\n    metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)\n    **kwargs: Compatibility shim — accepted and ignored. A runtime server calls every agent\n        factory with the *same* keyword arguments, and with streaming enabled that set includes\n        ``conversation_repository`` / ``memory_manager`` (the shared stores an orchestrator\n        needs). A sub-agent is stateless and uses neither, but the factory must still accept\n        them or the server's call would raise ``TypeError``; ``**kwargs`` absorbs them so one\n        call signature works for both agent types.\n\nReturns:\n    Configured BaseSubagent instance",
     "signature": "create_default_subagent(system_prompt: str, mcp_client: Optional[MCPClient] = None, model: Union[Model, str, None] = None, custom_tools: Optional[list[Any]] = None, metrics_config: Optional[MetricsConfig] = None, **kwargs: Any) -> BaseSubagent",
     "description": "Parameters:\n  system_prompt: str (required) - Custom system prompt, defaults to simple assistant prompt\n  mcp_client: Optional[MCPClient] (default=None) - Optional MCP client for tool integration\n  model: Union[Model, str, None] (default=None) - Optional Strands Model instance or model ID string\n  custom_tools: Optional[list[Any]] (default=None) - Optional list of additional custom tools to add to the subagent\n  metrics_config: Optional[MetricsConfig] (default=None) - Optional MetricsConfig for CloudWatch metrics (default: disabled)"
+  },
+  {
+    "name": "read_platform_skill_file",
+    "kind": "function",
+    "file": "agent_builder_sdk/agent_factory.py",
+    "module": "agent_builder_sdk.agent_factory",
+    "docstring": "Read a file that ships with a platform skill, such as one listed under its References.\n\nReads only the skills packaged with the SDK, never a skill loaded from skills_dir: when a\nskills_dir skill replaces a platform skill of the same name, this tool still returns the\npackaged skill's files. Files larger than 64 KiB are refused.\n\nArgs:\n    skill_name: Name of the platform skill, e.g. \"hitl-loop\".\n    path: File path inside that skill, e.g. \"references/recovery.md\".\n\nReturns:\n    The file's text, or a message that starts with \"Error:\" when the path is absolute,\n    contains \"..\", does not name a readable file inside the packaged skills, or the file is\n    too large.",
+    "signature": "read_platform_skill_file(skill_name: str, path: str) -> str",
+    "description": "Parameters:\n  skill_name: str (required) - Name of the platform skill, e.g. \"hitl-loop\".\n  path: str (required) - File path inside that skill, e.g. \"references/recovery.md\"."
   },
   {
     "name": "IAgentState",
@@ -4708,6 +4717,105 @@
     "description": "Parameters:\n  model_id: str (required)\n  prompt: str (required) - The prompt to apply tool use prompts to"
   },
   {
+    "name": "A2UIValidationError",
+    "kind": "class",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "A surface the web app would not render. ``issues`` lists every problem found.",
+    "signature": "A2UIValidationError(issues: list[str])",
+    "description": "Extends: ValueError\n\nParameters:\n  issues: list[str] (required)"
+  },
+  {
+    "name": "add_missing_surfaces",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Make ``text``, the reply of a message/send turn, hold the block of each surface the turn rendered.\n\n``result`` is the turn's agent result. Only the text of the last assistant message is delivered,\nso a block the model wrote before a later tool call would be lost. A surface that no ``atx-a2ui``\nfence of ``text`` creates goes before ``text``, in the order of its last valid render, with a\nblank line between parts. A fence that creates a rendered surface becomes the rendered block, in\nits place: a copy that the model changed, or made from an earlier render, is not delivered.\nA refusal is returned as it is.",
+    "signature": "add_missing_surfaces(text: str, result: Any) -> str",
+    "description": "Parameters:\n  text: str (required)\n  result: Any (required)"
+  },
+  {
+    "name": "build_a2ui_block",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "The validated surface as an ``atx-a2ui`` fenced block for a chat message.",
+    "signature": "build_a2ui_block(surface_id: str, component_tree: dict, data_model: Optional[dict] = None) -> str",
+    "description": "Parameters:\n  surface_id: str (required)\n  component_tree: dict (required)\n  data_model: Optional[dict] (default=None)"
+  },
+  {
+    "name": "build_a2ui_messages",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "The validated three-message A2UI array for one surface.",
+    "signature": "build_a2ui_messages(surface_id: str, component_tree: dict, data_model: Optional[dict] = None) -> list[dict]",
+    "description": "Parameters:\n  surface_id: str (required)\n  component_tree: dict (required)\n  data_model: Optional[dict] (default=None)"
+  },
+  {
+    "name": "flatten",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Turn one nested component tree into the flat A2UI adjacency list.\n\nChild components nested in a prop, or in ``tabs``/``steps`` items as ``content``, become\nID references. Inline rows of a DynamicValue prop such as ``Table.items`` stay data. The\nroot gets ID ``root`` and comes first; other components keep their ``id`` or get a generated\none. A tab or step with no ``id`` gets the ID of its content.",
+    "signature": "flatten(component_tree: dict) -> list[dict]",
+    "description": "Parameters:\n  component_tree: dict (required)"
+  },
+  {
+    "name": "forget_surfaces_in",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Drop from the record in the request ``state`` each surface that ``text`` holds.\n\nFor text that is already delivered and cannot change: a message of a streaming turn.",
+    "signature": "forget_surfaces_in(text: str, state: Any) -> None",
+    "description": "Parameters:\n  text: str (required)\n  state: Any (required)"
+  },
+  {
+    "name": "load_catalog",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "The ``atx-hitl/v1`` catalog: components, their props, platform actions, functions.",
+    "signature": "load_catalog() -> dict",
+    "description": ""
+  },
+  {
+    "name": "render_a2ui_surface",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Validate an A2UI surface for AWS Transform chat and return the block to put in your reply.\n\nArgs:\n    surface_id: Stable kebab-case ID, e.g. \"migration-preferences\" or \"display-servers\". To change a\n        surface in the same turn, render it again with the same ID.\n    component_tree: One nested root component, e.g. {\"component\": \"SpaceBetween\", \"children\": [...]}.\n        Nest child components directly in children, footer, actions or a Header description,\n        and in tabs/steps items as \"content\". IDs are optional.\n    data_model: Initial data model, e.g. {\"form\": {\"region\": \"\"}}. Every bound path needs a value.\n\nReturns:\n    The fenced atx-a2ui block. Make your other tool calls first, then copy it unchanged into\n    your final reply: text you write in a message that also calls a tool is not part of the\n    reply. On failure, \"Error:\" and every problem to fix before calling again.",
+    "signature": "render_a2ui_surface(surface_id: str, component_tree: dict, data_model: Optional[dict] = None, tool_context: Optional[ToolContext] = None) -> str",
+    "description": "Parameters:\n  surface_id: str (required) - Stable kebab-case ID, e.g. \"migration-preferences\" or \"display-servers\". To change a surface in the same turn, render it again with the same ID.\n  component_tree: dict (required) - One nested root component, e.g. {\"component\": \"SpaceBetween\", \"children\": [...]}. Nest child components directly in children, footer, actions or a Header description, and in tabs/steps items as \"content\". IDs are optional.\n  data_model: Optional[dict] (default=None) - Initial data model, e.g. {\"form\": {\"region\": \"\"}}. Every bound path needs a value.\n  tool_context: Optional[ToolContext] (default=None)"
+  },
+  {
+    "name": "suggest_replies",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Attach one-click reply suggestions to the reply you write after this call.\n\nCall it before you write the reply, in a message with no reply text: text you write in a\nmessage that also calls a tool is not part of the reply.\n\nArgs:\n    suggestions: One to five short, self-contained instructions, e.g. [\"Run the full assessment\"].\n        Clicking one sends its text as the customer's next message.\n\nReturns:\n    \"OK\", or \"Error:\" and what to fix.",
+    "signature": "suggest_replies(suggestions: list[str]) -> str",
+    "description": "Parameters:\n  suggestions: list[str] (required) - One to five short, self-contained instructions, e.g. [\"Run the full assessment\"]. Clicking one sends its text as the customer's next message."
+  },
+  {
+    "name": "take_surfaces",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Take the surfaces that a turn rendered out of its request ``state``: surface ID -> block, in render order.\n\nThe reply of the turn must hold each of them. A refusal gets none. A second call gets none.",
+    "signature": "take_surfaces(state: Any, stop_reason: Optional[str] = None) -> dict[str, str]",
+    "description": "Parameters:\n  state: Any (required)\n  stop_reason: Optional[str] (default=None)"
+  },
+  {
+    "name": "validate",
+    "kind": "function",
+    "file": "agent_builder_sdk/ui_chat/a2ui.py",
+    "module": "agent_builder_sdk.ui_chat.a2ui",
+    "docstring": "Every catalog and protocol problem in a flat surface, or [] when it will render.",
+    "signature": "validate(components: list[dict], data_model: dict) -> list[str]",
+    "description": "Parameters:\n  components: list[dict] (required)\n  data_model: dict (required)"
+  },
+  {
     "name": "Deeplinks",
     "kind": "class",
     "file": "agent_builder_sdk/ui_chat/deeplinks.py",
@@ -5081,6 +5189,15 @@
     "module": "agent_builder_sdk.utils",
     "docstring": "Get the default file path for AWS authentication token storage.\n\nDetermines the appropriate location for storing AWS authentication tokens based on\nthe runtime environment. In containerized environments, uses the standard AWS\nlocation under the amazon user's home directory. In local development environments,\nuses the current user's home directory.\n\nReturns:\n    str: The absolute path to the authentication token file\n\nEnvironment Detection:\n    - Container (CONTAINER_ENV set): /home/amazon/.aws/transform-credentials\n    - Local development: ~/.aws/transform-credentials",
     "signature": "get_default_auth_token_file_path() -> str",
+    "description": ""
+  },
+  {
+    "name": "get_platform_skills_contract_prompt",
+    "kind": "function",
+    "file": "agent_builder_sdk/utils.py",
+    "module": "agent_builder_sdk.utils",
+    "docstring": "",
+    "signature": "get_platform_skills_contract_prompt() -> str",
     "description": ""
   },
   {
