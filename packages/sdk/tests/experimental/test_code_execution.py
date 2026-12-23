@@ -99,6 +99,34 @@ print(f"Min: {min(data)}")
         assert "Min: 150" in result
 
 
+    @mock.patch.dict(os.environ, {"AWS_SECRET_ACCESS_KEY": "env-secret-value-123"})
+    def test_output_has_no_credentials(self):
+        """Test that printed credentials are redacted from the output."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            result = python_repl(
+                code="import os\n"
+                "print(os.environ['AWS_SECRET_ACCESS_KEY'])\n"
+                "print('AKIA' + 'Q' * 16)\n"
+                "print('{\"password\": \"hunter2hunter2\"}')"
+            )
+        assert "env-secret-value-123" not in result
+        assert "AKIA" not in result
+        assert "hunter2hunter2" not in result
+        assert result.count("<redacted>") == 3
+
+    @mock.patch.dict(os.environ, {"SERVICE_API_KEY": "env-secret-value-456"})
+    def test_error_has_no_credentials(self):
+        """Test that credentials in an error message are redacted."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            result = python_repl(
+                code="import os\nraise ValueError(os.environ['SERVICE_API_KEY'])"
+            )
+        assert result.startswith("Error:")
+        assert "env-secret-value-456" not in result
+        assert "<redacted>" in result
+
 class TestAgentFactoryCodeExecution:
     """Tests for code execution integration in agent factory."""
 
