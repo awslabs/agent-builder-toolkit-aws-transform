@@ -609,6 +609,8 @@
         "ownerType":{"shape":"OwnerType"},
         "customerConfigurationRequired":{"shape":"Boolean"},
         "customerConfiguredAgentDependencies":{"shape":"AgentDependencyList"},
+        "jobOrchestrator":{"shape":"Boolean"},
+        "jobOrchestratorMetadata":{"shape":"JobOrchestratorMetadata"},
         "marketplaceMetadata":{"shape":"MarketplaceMetadata"},
         "deprecated":{
           "shape":"Boolean",
