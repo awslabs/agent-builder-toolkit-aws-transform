@@ -376,8 +376,10 @@ async def test_throttling_budget_spent_leaves_the_note(note: TurnErrorNote) -> N
 
 
 async def test_throttling_and_transient_budgets_are_independent(note: TurnErrorNote) -> None:
+    # strands-agents 1.71 emits the throttle event only for a wait above zero.
     orchestrator = _orchestrator(
-        [ModelThrottledException("slow")] * 5 + [_read_timeout(), _read_timeout(), _text("Done.")]
+        [ModelThrottledException("slow")] * 5 + [_read_timeout(), _read_timeout(), _text("Done.")],
+        initial_delay=0.001,
     )
     throttle_events: list[float] = []
 
