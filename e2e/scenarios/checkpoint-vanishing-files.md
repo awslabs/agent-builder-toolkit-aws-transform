@@ -69,8 +69,9 @@ Goal: in an AWS Transform job chat, the agent checks that the SDK's checkpoint z
 while files in the folder are saved during the zip.
 
 Fixed choices:
-- Create the orchestrator with the SDK's async agent factory, on its default model. Add one
-  custom tool and no MCP clients.
+- Create the orchestrator with the SDK's async agent factory, on BedrockModel
+  "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config with
+  read_timeout=900. Add one custom tool and no MCP clients.
 - The tool is checkpoint_zip_check(), with no arguments. It does exactly this:
   1. Make a new temporary folder with 200 files note-0.txt to note-199.txt, 2000 bytes each.
   2. Start a writer thread that, until it is told to stop, repeats one save round: write
