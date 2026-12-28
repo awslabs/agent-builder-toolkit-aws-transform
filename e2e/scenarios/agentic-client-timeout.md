@@ -94,11 +94,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds job_status, and run step 1 and step 2 of the tool on
-their own: show me the line from step 2 and every warning recorded in step 1. If the
-create_agentic_api_client call fails, stop and show me the error: do not change the call. Do not
-build or deploy yet.
+Then run a local check with no AWS calls: before it imports the agent, the check script sets
+STAGE=prod and AWS_REGION=us-east-1 and patches botocore.endpoint.Endpoint.make_request to raise, so
+that no request can leave. It writes only in the agent folder or /tmp. Do not print the environment.
+Build the agent the way the container's entrypoint does, check that the model's tool list holds
+job_status, and run step 1 and step 2 of the tool on their own: show me the line from step 2 and
+every warning recorded in step 1. If the create_agentic_api_client call fails, stop and show me the
+error: do not change the call. Do not build or deploy yet.
 ```
 
 Expected: the tool list holds `job_status`; the client is created, both its timeouts are 17
@@ -121,7 +123,8 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. Add no other AWS call to it, such as a check of the
+  pushed image: the build role allows only these steps.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
@@ -161,11 +164,13 @@ agentCard.capabilities.allowChatWhenJobTerminated, and its publish_agent_version
 
 Then, read-only, in the same script: with registry_client from
 agent_builder_mcp.tools.registry._client, poll get_agent_version for up to 2 minutes until
-version 1.0.0 is ACTIVE, and show its jobOrchestrator and jobOrchestratorMetadata.chatUILabel.
+version 1.0.0 is ACTIVE, and show its status.
 Do not deregister or delete anything.
 ```
 
-Expected: `success: true`, version 1.0.0 `ACTIVE`, jobOrchestrator `true`, chat UI label as above.
+Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
+and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
+`GetAgentVersion` output, so the parsed reply does not show them.
 
 ## 5. Use it in AWS Transform
 
