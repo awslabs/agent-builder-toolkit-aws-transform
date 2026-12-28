@@ -7,10 +7,13 @@ A2A message helper functions for agent-to-agent communication.
 import asyncio
 import logging
 import uuid
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from agent_builder_sdk.agentic_framework.a2a_manager import get_a2a_manager
 from agent_builder_sdk.custom_types.common_types import A2AMessage
+from agent_builder_sdk.utils import A2A_CHAT_SUGGESTIONS_EXT
+
+A2A_MESSAGE_TARGETING_EXT = "https://aws.com/transform/ext/message-targeting/v1"
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +23,8 @@ async def send_message(
     context_id: str,
     target_agent_instance_id: str,
     message_id: Optional[str] = None,
+    suggestions: Optional[List[str]] = None,
+    targeting: Optional[Dict[str, str]] = None,
 ) -> None:
     """
     Send an A2A message during agent execution.
@@ -30,6 +35,9 @@ async def send_message(
             is ATX_CHAT. For agent-to-agent communication, this can be any identifier.
         target_agent_instance_id: The agent instance to send the message to
         message_id: Optional message ID (UUID generated if not provided)
+        suggestions: Optional suggestion chips shown under the message in chat
+        targeting: Optional chat user to deliver the message to,
+            for example {"userSelection": "jobCreator"}
 
     Raises:
         Exception: If message sending fails
@@ -43,12 +51,20 @@ async def send_message(
     """
     manager = get_a2a_manager()
 
+    metadata: Dict[str, Any] = {}
+    if suggestions:
+        metadata[A2A_CHAT_SUGGESTIONS_EXT] = suggestions
+    if targeting:
+        metadata[A2A_MESSAGE_TARGETING_EXT] = targeting
+
     a2a_message = A2AMessage(
         role="agent",
         parts=[{"kind": "text", "text": message}],
         messageId=message_id or str(uuid.uuid4()),
         kind="message",
         contextId=context_id,
+        metadata=metadata or None,
+        extensions=list(metadata) or None,
     )
 
     logger.debug(f"Sending A2A message to {target_agent_instance_id}: {message}")
