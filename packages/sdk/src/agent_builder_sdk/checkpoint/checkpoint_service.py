@@ -36,7 +36,7 @@ class CheckpointService:
         Args:
             storage_dir: Base directory for checkpoint storage
             strategy: Checkpoint strategy enum (optional)
-            interval: Checkpoint interval - turns or minutes (default: 30)
+            interval: Checkpoint interval in turns or minutes
         """
         self.storage_dir = storage_dir
         self.strategy = strategy
@@ -76,6 +76,19 @@ class CheckpointService:
         except Exception:
             logger.warning("Failed to initialize checkpointing:", exc_info=True)
 
+    def request_checkpoint(self) -> None:
+        """Ask for a checkpoint now instead of at the strategy's next trigger.
+
+        The background task takes it on its next pass (it polls every 10 seconds) on a worker
+        thread; this call does no I/O and is safe on the event loop. A failed attempt is retried
+        on the following passes, three attempts in all. Does nothing when checkpointing is off:
+        no strategy, before ``initialize`` or after ``shutdown``.
+        """
+        if self.manager is None:
+            logger.info("Checkpoint requested while checkpointing is off; nothing to take")
+            return
+        self.manager.request_checkpoint()
+
     def create_callback(self) -> Optional[Callable]:
         """Create checkpoint callback for conversation-based checkpointing."""
         if not self.manager or not isinstance(self.manager.trigger, ConversationTurnTrigger):
@@ -104,7 +117,10 @@ class CheckpointService:
                 await asyncio.sleep(10)  # Check every 10 seconds
                 try:
                     if self.manager:
-                        self.manager.attempt_checkpoint()
+                        # Run off the event loop: attempt_checkpoint() does CPU-bound
+                        # zip + blocking S3 I/O and would otherwise starve the loop
+                        # (blocking request pickup and /ping health probes).
+                        await asyncio.to_thread(self.manager.attempt_checkpoint)
                 except Exception:
                     logger.warning("Background checkpoint error:", exc_info=True)
 
@@ -125,10 +141,15 @@ class CheckpointService:
                 except asyncio.CancelledError:
                     logger.info("Background checkpointing stopped")
 
-            # Create final checkpoint (force checkpoint regardless of trigger)
+            # Create final checkpoint (force checkpoint regardless of trigger).
+            # Run off the event loop for the same reason as the background task.
+            # The lock in CheckpointManager._execute_checkpoint serializes this
+            # against any background checkpoint whose worker thread is still
+            # in-flight (cancelling the background task does not stop that thread),
+            # so we can't produce a duplicate/overlapping checkpoint.
             if self.manager:
                 logger.info("Creating final checkpoint before shutdown...")
-                success = self.manager.force_checkpoint()
+                success = await asyncio.to_thread(self.manager.force_checkpoint)
                 if not success:
                     logger.warning("Final checkpoint failed")
 

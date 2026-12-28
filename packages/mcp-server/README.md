@@ -27,7 +27,7 @@ Add the server to your MCP configuration:
   "mcpServers": {
     "agent-builder": {
       "command": "uvx",
-      "args": ["agent-builder-mcp-aws-transform"]
+      "args": ["--from", "agent-builder-mcp-aws-transform", "--with", "mcp>=1.0.0,<2.0.0", "agent-builder-mcp"]
     }
   }
 }
@@ -40,8 +40,8 @@ Restart your IDE/tool. It will now have access to the agent-builder tool set.
 Tools are grouped into six categories:
 
 - **Search** — retrieve documentation and examples from the bundled AWS Transform knowledge base (BM25 keyword search, no network calls, no embeddings).
-- **Agent registry** — look up, register, and version agents.
-- **Skill operations** — manage the skills an agent exposes.
+- **Agent registry** — look up, register, update, deregister, and version agents.
+- **Skill operations** — manage the skills an agent exposes. **Deprecated:** these tools will be removed in a future release; their descriptions and results carry the deprecation notice.
 - **Deployment** — package and deploy agents to AWS.
 - **Validation** — check agent manifests and configurations before deployment.
 - **CloudWatch** — query agent logs and metrics.

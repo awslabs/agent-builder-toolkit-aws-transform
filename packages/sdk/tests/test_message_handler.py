@@ -5,6 +5,7 @@ Unit tests for the messages handler.
 """
 
 import json
+import logging
 from unittest.mock import Mock, create_autospec, patch
 
 import pytest
@@ -15,8 +16,8 @@ from agent_builder_sdk.extensions.acknowledgments.acknowledgment_handler import 
 )
 from agent_builder_sdk.interfaces import AsyncBaseAgent, BaseAgent
 from agent_builder_sdk.message_queue import QueueResponse
-from agent_builder_sdk.message_queue.interface import RequestPriority
-from agent_builder_sdk.messages.message_handler import MessageHandler
+from agent_builder_sdk.message_queue.interface import RequestPriority, RequestStatus
+from agent_builder_sdk.messages.message_handler import FAILED_TURN_MESSAGE, MessageHandler
 
 
 @pytest.fixture(autouse=True)
@@ -174,11 +175,11 @@ def test_handler_initialization(mock_queue_service):
     """Test MessageHandler initialization."""
     extensions = [Mock()]
     handler = MessageHandler(
-        mock_queue_service, timeout=30, delayed_timeout=600, extension_handlers=extensions
+        mock_queue_service, timeout=20, delayed_timeout=600, extension_handlers=extensions
     )
 
     assert handler.queue == mock_queue_service
-    assert handler._timeout == 30
+    assert handler._timeout == 20
     assert handler._delayed_timeout == 600
     assert handler.extension_handlers == extensions
 
@@ -188,6 +189,18 @@ def test_handler_default_timeouts(handler):
     assert handler._timeout == 28
     assert handler._delayed_timeout == 300
     assert handler.extension_handlers is None
+
+
+def test_handler_accepts_max_send_message_timeout(mock_queue_service):
+    """28s, the largest timeout whose acknowledgment fits in the platform's 29s attempt, is accepted."""
+    assert MessageHandler(queue=mock_queue_service, timeout=28)._timeout == 28
+
+
+def test_handler_keeps_send_message_timeout_above_max_and_warns(mock_queue_service, caplog):
+    """A timeout above 28s keeps working for existing agents and logs a warning."""
+    with caplog.at_level(logging.WARNING, logger="agent_builder_sdk.constants"):
+        assert MessageHandler(queue=mock_queue_service, timeout=60)._timeout == 60
+    assert "exceeds the maximum of 28s" in caplog.text
 
 
 def test_handler_validation_both_provided(mock_queue_service):
@@ -213,16 +226,21 @@ def test_handler_validation_neither_provided():
         (AsyncBaseAgent, "process_message_async"),
     ],
 )
-async def test_send_message_with_agent(a2a_message, agent_result, agent_class, process_method):
+async def test_send_message_with_agent(
+    a2a_message, agent_result, agent_class, process_method, caplog
+):
     mock_agent = create_autospec(agent_class, spec_set=True, instance=True)
     getattr(mock_agent, process_method).return_value = agent_result
     handler = MessageHandler(agent=mock_agent)
 
-    response = await handler.send_message(InvocationRequest(a2a_message))
+    with caplog.at_level(logging.INFO, logger="agent_builder_sdk"):
+        response = await handler.send_message(InvocationRequest(a2a_message))
 
     assert response.error is None
     assert response.result is not None
     assert response.result.parts == [{"text": "test agent result", "kind": "text"}]
+    assert "Agent result: stop_reason=end_turn" in caplog.text
+    assert "test agent result" not in caplog.text
 
 
 async def test_send_message_with_acknowledgment_extension(mock_convert, handler, a2a_message):
@@ -579,3 +597,126 @@ async def test_send_message_process_task_flow(sample_task_request):
     assert result.error is None
     assert task_manager.on_receive_task_called
     assert not task_manager.on_send_task_called  # Should not call on_send_task
+
+
+FAILED_RESPONSES = [
+    QueueResponse(request_id="request-123", error_message="boom: stack trace"),
+    QueueResponse(request_id="request-123", status=RequestStatus.FAILED),
+    QueueResponse(request_id="request-123", status=RequestStatus.TIMEOUT, message="partial"),
+]
+
+
+def _reply_text(result) -> str:
+    assert result.error is None
+    return result.result.parts[0]["text"]
+
+
+@pytest.mark.parametrize("failed", FAILED_RESPONSES)
+async def test_failed_chat_turn_replies_with_fixed_message(
+    mock_queue_service, a2a_message, failed
+):
+    """An opted-in handler answers a failed chat turn with the fixed text, not the error."""
+    handler = MessageHandler(mock_queue_service, reply_on_failed_turn=True)
+    handler.queue.wait_for_response.return_value = failed
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert _reply_text(result) == FAILED_TURN_MESSAGE
+
+
+async def test_failed_chat_turn_returns_error_by_default(handler, a2a_message):
+    handler.queue.wait_for_response.return_value = FAILED_RESPONSES[0]
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert result.error.message == "boom: stack trace"
+
+
+@pytest.mark.parametrize("a2a_message", ["sender-123"], indirect=["a2a_message"])
+async def test_failed_agent_turn_keeps_error(mock_queue_service, a2a_message):
+    """A calling agent gets the error: a text reply would start a turn of its own."""
+    handler = MessageHandler(mock_queue_service, reply_on_failed_turn=True)
+    handler.queue.wait_for_response.return_value = FAILED_RESPONSES[0]
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert result.error.message == "boom: stack trace"
+
+
+async def test_successful_chat_turn_is_unchanged(mock_queue_service, a2a_message):
+    handler = MessageHandler(mock_queue_service, reply_on_failed_turn=True)
+    handler.queue.wait_for_response.return_value = QueueResponse(
+        request_id="request-123", message="All done"
+    )
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert _reply_text(result) == "All done"
+
+
+class _LocalizedHandler(MessageHandler):
+    def __init__(self, queue, reply: QueueResponse | Exception):
+        super().__init__(queue, reply_on_failed_turn=True)
+        self.reply = reply
+
+    async def failed_turn_reply(self, response: QueueResponse) -> QueueResponse:
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+async def test_failed_turn_reply_override(mock_queue_service, a2a_message):
+    failed = FAILED_RESPONSES[0]
+    handler = _LocalizedHandler(
+        mock_queue_service,
+        QueueResponse(
+            request_id="request-123", message="Bitte erneut versuchen.", error_message="x"
+        ),
+    )
+    handler.queue.wait_for_response.return_value = failed
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert _reply_text(result) == "Bitte erneut versuchen."
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        QueueResponse(request_id="request-123", message=""),
+        QueueResponse(request_id="request-123", message="partial"),
+        RuntimeError("override broke"),
+    ],
+)
+async def test_failed_turn_reply_override_falls_back(mock_queue_service, a2a_message, reply):
+    """An empty, echoed or raising override falls back to the fixed text."""
+    handler = _LocalizedHandler(mock_queue_service, reply)
+    handler.queue.wait_for_response.return_value = FAILED_RESPONSES[2]
+
+    result = await handler.send_message(InvocationRequest(a2a_message))
+
+    assert _reply_text(result) == FAILED_TURN_MESSAGE
+
+
+@patch("agent_builder_sdk.messages.message_handler.get_agent_context_from_env", autospec=True)
+@patch("agent_builder_sdk.messages.message_handler.get_agentic_api_client", autospec=True)
+async def test_delayed_failed_chat_turn_sends_fixed_message(
+    mock_client, _, mock_queue_service, a2a_message
+):
+    handler = MessageHandler(mock_queue_service, reply_on_failed_turn=True)
+    handler.queue.wait_for_response.return_value = FAILED_RESPONSES[0]
+
+    await handler._handle_delayed_response("request-123", "ATX_CHAT", a2a_message)
+
+    params = mock_client().send_message.call_args[1]["params"]
+    assert params["message"]["parts"][0]["text"] == FAILED_TURN_MESSAGE
+
+
+@patch("agent_builder_sdk.messages.message_handler.get_agent_context_from_env", autospec=True)
+@patch("agent_builder_sdk.messages.message_handler.get_agentic_api_client", autospec=True)
+async def test_delayed_failed_turn_sends_nothing_by_default(mock_client, _, handler, a2a_message):
+    handler.queue.wait_for_response.return_value = FAILED_RESPONSES[0]
+
+    await handler._handle_delayed_response("request-123", "ATX_CHAT", a2a_message)
+
+    mock_client().send_message.assert_not_called()

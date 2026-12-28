@@ -25,10 +25,15 @@ from agent_builder_sdk.agentic_framework.agent_lifecycle import (
 )
 from agent_builder_sdk.agentic_framework.client_factory import get_agentic_api_client
 from agent_builder_sdk.agentic_framework.job_manager import JobManager
+from agent_builder_sdk.constants import (
+    DEFAULT_SEND_MESSAGE_DELAYED_TIMEOUT_SECONDS,
+    DEFAULT_SEND_MESSAGE_TIMEOUT_SECONDS,
+)
 from agent_builder_sdk.env_var import has_mde_environment, set_runtime_env_vars
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.mcp_client_factory import MCPClientFactory
 from agent_builder_sdk.messages.message_handler import MessageHandler
+from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.server.base_server import BaseServer
 from agent_builder_sdk.server.request_context import RequestContextMiddleware
 from agent_builder_sdk.server.server_models import AgentRuntimeContext
@@ -55,23 +60,30 @@ class StatelessAgentRuntimeServer(BaseServer):
         storage_dir: str = "/tmp/orchestrator_agent",
         auto_transition_job_to_executing: bool = True,
         tracing: Optional[str] = None,
+        close_connections: bool = False,
     ):
         """
         Initialize the Stateless Agent Runtime Server.
 
         Args:
             agent_factory: Factory function for creating custom agents (required)
-            host: Server host address (default: "0.0.0.0")
-            port: Server port (default: 8080)
+            host: Server host address
+            port: Server port
             binary_location: Path to the MCP binary for tool integration
             storage_dir: Directory for agent data storage
-            auto_transition_job_to_executing: Automatically transition job from ASSESSING to EXECUTING on agent initialization (default: True)
+            auto_transition_job_to_executing: Automatically transition job from ASSESSING to EXECUTING on agent initialization
             tracing: Type of tracing to use (optional)
+            close_connections: Send ``Connection: close`` on every response, so each request uses
+                a new connection and a proxy in front of the server cannot reuse a keep-alive
+                connection that the server has already closed. Turn it on when the first request
+                after an idle period fails with a connection error. False (default) keeps
+                connections alive.
         """
         self.stop_requested = False
         self.agent_factory = agent_factory
         self.host = host
         self.port = port
+        self.close_connections = close_connections
         self.binary_location = binary_location
         self.storage_dir = storage_dir
         self.auto_transition_job_to_executing = auto_transition_job_to_executing
@@ -83,8 +95,8 @@ class StatelessAgentRuntimeServer(BaseServer):
         self.context: Optional[AgentRuntimeContext] = None
 
         # Set timeouts
-        self._timeout = 28
-        self._delayed_timeout = 60 * 5
+        self._timeout = DEFAULT_SEND_MESSAGE_TIMEOUT_SECONDS
+        self._delayed_timeout = DEFAULT_SEND_MESSAGE_DELAYED_TIMEOUT_SECONDS
 
         # Initialize components
         self.notification_handler = None  # TODO: add non-queue notification handler
@@ -234,6 +246,11 @@ class StatelessAgentRuntimeServer(BaseServer):
         logger.info("Received notification request - implementing as no-op")
         return {"status": "acknowledged"}
 
+    async def _get_agent_for_streaming(self, source_id: str, source_type: MessageSourceType):
+        """Streaming ingress hook. The stateless server does not support concurrent
+        streaming; it rejects rather than serving multiple sources off one shared agent."""
+        raise NotImplementedError("This server does not support streaming")
+
     @asynccontextmanager
     async def _lifespan(self, app: FastAPI):
         """FastAPI lifespan for graceful startup (no cleanup needed for stateless)."""
@@ -260,5 +277,9 @@ class StatelessAgentRuntimeServer(BaseServer):
         """
         logger.info(f"Starting Stateless AgentCore server on {self.host}:{self.port}")
 
-        # Start HTTP server
-        uvicorn.run(self.app, host=self.host, port=self.port)
+        uvicorn.run(
+            self.app,
+            host=self.host,
+            port=self.port,
+            headers=[("Connection", "close")] if self.close_connections else None,
+        )

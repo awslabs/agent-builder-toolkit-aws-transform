@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the ConversationHookProvider class."""
 
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 from strands.agent import Agent
 from strands.hooks.events import AfterInvocationEvent, BeforeInvocationEvent, MessageAddedEvent
 from strands.hooks.registry import HookRegistry
+from strands.models import Model
 from strands.types.content import ContentBlock, Message
 
 from agent_builder_sdk.orchestrator_strands.conversation.repository import (
@@ -118,3 +120,149 @@ def test_after_invocation_hook(hook_provider, mock_agent):
 
     # Verify conversation state was saved
     hook_provider.repository.save.assert_called_once()
+
+
+class _ScriptedModel(Model):
+    """A Strands model that plays scripted turns and records the messages each call received."""
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.seen = []
+
+    def update_config(self, **model_config):
+        pass
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, *args, **kwargs):  # pragma: no cover
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        import copy
+
+        self.seen.append(copy.deepcopy(messages))
+        for event in self.turns.pop(0):
+            yield event
+
+
+def _tool_use_turn(name):
+    return [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t1", "name": name}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": "{}"}}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "tool_use"}},
+    ]
+
+
+def _text_turn(text):
+    return [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"delta": {"text": text}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "end_turn"}},
+    ]
+
+
+def test_force_stopped_turn_is_stored_with_its_answer(tmp_path):
+    """A terminating tool ends the turn on its toolResult; the answer the user got is stored as the
+    reply, so the next turn sees it instead of an "interrupted" placeholder."""
+    from strands import tool
+    from strands.types.tools import ToolContext
+
+    from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
+    from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
+        FileMultiSourceConversationRepository,
+    )
+    from agent_builder_sdk.orchestrator_strands.conversation.repository import (
+        conversation_source_id,
+        conversation_source_type,
+    )
+    from agent_builder_sdk.utils import INTERRUPTED_TURN_TEXT
+
+    @tool(context=True)
+    def finish(tool_context: ToolContext) -> str:
+        """End the turn with a fixed answer."""
+        request_state = tool_context.invocation_state["request_state"]
+        request_state["force_stop_response"] = "FORCED ANSWER"
+        request_state["stop_event_loop"] = True
+        return "done"
+
+    model = _ScriptedModel([_tool_use_turn("finish"), _text_turn("ok")])
+    repository = FileMultiSourceConversationRepository(storage_dir=str(tmp_path))
+    agent = Agent(
+        model=model,
+        tools=[finish],
+        hooks=[ConversationHookProvider(repository=repository)],
+        callback_handler=None,
+    )
+    conversation_source_type.set(MessageSourceType.USER)
+    conversation_source_id.set("u1")
+
+    agent("first")
+    agent("second")
+
+    second_input = model.seen[-1]
+    assert [m["role"] for m in second_input] == ["user", "assistant", "user", "assistant", "user"]
+    assert second_input[3]["content"] == [{"text": "FORCED ANSWER"}]
+    assert INTERRUPTED_TURN_TEXT not in str(second_input)
+
+
+async def test_a_fold_by_the_conversation_manager_shortens_the_next_turns(tmp_path: Path) -> None:
+    """The messages a manager reads from ``agent.messages`` are the stored ones, so the fold it
+    asks for is found in the store and the next turn starts from the summary."""
+    from strands.agent.conversation_manager import ConversationManager
+
+    from agent_builder_sdk.orchestrator_strands.base_orchestrator import AsyncBaseOrchestrator
+    from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
+    from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
+        FileMultiSourceConversationRepository,
+    )
+
+    repository = FileMultiSourceConversationRepository(storage_dir=str(tmp_path))
+    folds: list[bool] = []
+    read_the_stored_objects: list[bool] = []
+
+    class KeepLastTwo(ConversationManager):
+        def apply_management(self, agent: Agent, **kwargs: object) -> None:
+            folded = agent.messages[:-2]
+            if not folded:
+                return
+            replacement: list[Message] = [
+                {"role": "user", "content": [{"text": "SUMMARY"}]},
+                {"role": "assistant", "content": [{"text": "Understood."}]},
+            ]
+            agent.messages[:-2] = replacement
+            stored = repository.conversations[MessageSourceType.USER.value]["u1"]
+            stored_objects = {id(entry.message) for entry in stored}
+            read_the_stored_objects.append(all(id(m) in stored_objects for m in folded))
+            folds.append(repository.fold_history_for_agent(folded, replacement, agent))
+
+        def reduce_context(
+            self, agent: Agent, e: Exception | None = None, **kwargs: object
+        ) -> None:
+            raise NotImplementedError
+
+    model = _ScriptedModel([_text_turn(f"a{i}") for i in range(4)])
+    orchestrator = AsyncBaseOrchestrator(
+        system_prompt="s",
+        model=model,
+        hooks=[ConversationHookProvider(repository=repository)],
+        conversation_manager=KeepLastTwo(),
+        callback_handler=None,
+    )
+
+    for i in range(4):
+        await orchestrator.invoke_with_source_async(f"q{i}", "u1", MessageSourceType.USER)
+
+    def texts(messages: list[Message]) -> list[str]:
+        return [message["content"][0]["text"] for message in messages]
+
+    # Without a ``tracking_id`` (older Strands) only the same object is found in the store.
+    assert read_the_stored_objects == [True, True, True]
+    assert folds == [True, True, True]
+    assert texts(model.seen[-1]) == ["SUMMARY", "Understood.", "q2", "a2", "q3"]
+    stored = repository.conversations[MessageSourceType.USER.value]["u1"]
+    assert texts([entry.message for entry in stored]) == ["SUMMARY", "Understood.", "q3", "a3"]

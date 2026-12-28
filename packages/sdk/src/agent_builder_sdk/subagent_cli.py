@@ -8,6 +8,7 @@ Simple command-line interface for the Base Subagent.
     Please use simple_subagent_cli.py instead for new implementations.
     See: src/agent_builder_sdk/entrypoints/simple_subagent_cli.py
 """
+
 import argparse
 import asyncio
 import logging
@@ -48,7 +49,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     parser.add_argument(
         "--model-id",
-        default="anthropic.claude-sonnet-4-5-20250929-v1:0",
+        default="anthropic.claude-sonnet-5-5",
         help="Bedrock model ID to use",
     )
 
