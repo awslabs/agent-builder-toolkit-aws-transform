@@ -4,14 +4,13 @@ Verifies that the toolkit's `get_agent` and `get_agent_version` return `jobOrche
 `jobOrchestratorMetadata` the way a partner developer would meet it: register a job orchestrator
 agent, read the agent back with the toolkit, and ask the agent in an AWS Transform job to report
 what that read-back holds. Every prompt below is typed verbatim by the simulated builder.
-Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`). The `pr` value is 0
-until the pull request is open.
+Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 
 ```json scenario
 {
   "id": "registry-job-orchestrator",
   "title": "The toolkit reads back an agent's job orchestrator settings from the registry",
-  "pr": 0,
+  "pr": 142,
   "agent": "regjo-",
   "chat_label": "Registry Readback",
   "workspace": "toolkit-pr-e2e",
