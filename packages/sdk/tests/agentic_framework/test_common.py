@@ -93,21 +93,23 @@ def test_calculate_digest_error(mock_sha256):
         common.calculate_digest(b"test content")
 
 
-def test_upload_from_presigned_url_success(session, response, upload_response):
+@pytest.mark.parametrize("bytes_like", [bytes, bytearray, memoryview])
+def test_upload_from_presigned_url_success(session, response, upload_response, bytes_like: type):
     """Test successful upload using presigned URL."""
     response.status_code = 200
     session.put.return_value = response
 
-    content = b"test content"
+    content = bytes_like(b"test content")
     common.upload_from_presigned_url(upload_response, content)
 
     expected_headers = {"Content-Type": "application/octet-stream"}
     session.put.assert_called_once_with(
         "https://test-url.com",
-        data=content,
+        data=mock.ANY,
         headers=expected_headers,
         timeout=common._PRESIGNED_UPLOAD_TIMEOUT,
     )
+    assert session.put.call_args.kwargs["data"].read() == content  # streamed, not bytes
 
 
 def test_upload_from_presigned_url_failure(session, response, upload_response):
@@ -136,6 +138,7 @@ def test_upload_from_presigned_url_connection_error(session, upload_response):
         requests.exceptions.ReadTimeout("read timed out"),
         requests.exceptions.ConnectTimeout("connect timed out"),
         requests.exceptions.ConnectionError("connection failed"),
+        requests.exceptions.ChunkedEncodingError("connection broken"),
     ],
 )
 def test_upload_from_presigned_url_wraps_every_transport_error(exc, session, upload_response):
@@ -156,6 +159,7 @@ def test_upload_from_presigned_url_wraps_every_transport_error(exc, session, upl
         requests.exceptions.ReadTimeout("read timed out"),
         requests.exceptions.ConnectTimeout("connect timed out"),
         requests.exceptions.ConnectionError("connection failed"),
+        requests.exceptions.ChunkedEncodingError("connection broken"),
     ],
 )
 def test_download_from_presigned_url_wraps_every_transport_error(

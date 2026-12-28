@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Streamed presigned transfers, run through requests/urllib3 against a loopback server."""
 
+import io
 import os
+import socket
 import stat
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,13 +26,18 @@ _NO_SUCH_KEY = (404, b"<Error><Code>NoSuchKey</Code><RequestId>1</RequestId></Er
 
 
 class _LoopbackS3(ThreadingHTTPServer):
-    """Answers each request with the next (status, body) in ``responses`` and records the
+    """Answers each complete request with the next (status, body) in ``responses`` and records the
     (Content-Length, Transfer-Encoding, body) of each request in ``received``."""
 
     def __init__(self) -> None:
-        super().__init__(("127.0.0.1", 0), _Handler)
+        super().__init__(("127.0.0.1", 0), _Handler, bind_and_activate=False)
+        # A small receive buffer, so the kernel cannot soak up the slow-drain test's body.
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
+        self.server_bind()
+        self.server_activate()
         self.responses: list[tuple[int, bytes]] = []
         self.received: list[tuple[Optional[str], Optional[str], bytes]] = []
+        self.drain_delay = 0.0  # seconds slept after each read of at most 64 KiB
         self.truncate_response_to: Optional[int] = None  # body bytes sent before closing
         self.send_content_length = True  # False: the body ends when the connection closes
         self.presigned: dict[str, Any] = {
@@ -43,8 +51,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         length = self.headers.get("Content-Length")
-        body = self.rfile.read(int(length or 0))
-        self.server.received.append((length, self.headers.get("Transfer-Encoding"), body))
+        expected = int(length or 0)
+        body = bytearray()
+        while chunk := self.rfile.read1(min(1 << 16, expected - len(body))):
+            body += chunk
+            time.sleep(self.server.drain_delay)
+        if len(body) < expected:  # the client gave up mid-body; its retry is a new request
+            return
+        self.server.received.append((length, self.headers.get("Transfer-Encoding"), bytes(body)))
         status, payload = self.server.responses.pop(0)
         self.send_response(status)
         if self.server.send_content_length:
@@ -109,6 +123,48 @@ def test_upload_of_an_empty_file_sends_content_length_not_chunked(
     common.upload_file_to_presigned_url(s3.presigned, str(tmp_path / "f"))
 
     assert s3.received == [("0", None, b"")]
+
+
+@pytest.mark.parametrize("content", [b"artifact bytes", b""], ids=["body", "empty"])
+def test_upload_of_bytes_resends_the_whole_body_after_a_throttle(
+    s3: _LoopbackS3, fast_backoff: None, content: bytes
+) -> None:
+    s3.responses = [_SLOW_DOWN, (200, b"")]
+
+    common.upload_from_presigned_url(s3.presigned, content)
+
+    assert s3.received == [(str(len(content)), None, content)] * 2
+
+
+@pytest.mark.parametrize("kind", ["str", "BytesIO", "file"])
+def test_upload_of_a_body_that_is_not_bytes_still_works(
+    s3: _LoopbackS3, tmp_path: Path, kind: str
+) -> None:
+    """Release 1.1.0 uploaded a str or a file object, so neither must start to fail."""
+    (tmp_path / "f").write_bytes(b'{"a": 1}')
+    s3.responses = [(200, b"")]
+
+    with (tmp_path / "f").open("rb") as file:
+        bodies: dict[str, Any] = {"str": '{"a": 1}', "BytesIO": io.BytesIO(b'{"a": 1}')}
+        common.upload_from_presigned_url(s3.presigned, bodies.get(kind, file))
+
+    assert s3.received == [("8", None, b'{"a": 1}')]
+
+
+def test_upload_connect_timeout_bounds_each_write_not_the_whole_body(
+    s3: _LoopbackS3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server drains this body too slowly for one write of all of it to finish within the
+    connect timeout, which urllib3 applies to each write; the small writes of a stream do."""
+    monkeypatch.setattr(common, "_PRESIGNED_UPLOAD_TIMEOUT", (0.1, 5))
+    s3.drain_delay = 0.001  # at most 64 KiB per millisecond
+    s3.responses = [(200, b"")]
+    content = bytes(range(256)) * (24 << 12)  # 24 MiB
+
+    common.upload_from_presigned_url(s3.presigned, content)
+
+    intact = s3.received == [(str(len(content)), None, content)]  # no 24 MiB diff on failure
+    assert intact
 
 
 def test_upload_file_raises_the_s3_error(s3: _LoopbackS3, tmp_path: Path) -> None:
