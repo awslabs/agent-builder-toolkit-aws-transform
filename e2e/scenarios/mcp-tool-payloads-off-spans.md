@@ -103,8 +103,9 @@ Fixed choices:
   then installs aws-opentelemetry-distro==0.24.0, and sets ENV ATX_OTEL_STRIP_TOOL_PAYLOADS=true.
 
 Then run a local check with no AWS calls, in two new processes of /kiro/.venv/bin/python. Each
-one runs the entrypoint's steps 1 to 4 and then calls migration_cost for ledger-svc once through
-the MCP client directly, not through the model. This needs no AWS credentials: set none, not even
+one first patches botocore.endpoint.Endpoint.make_request to raise, so that no request can leave,
+then runs the entrypoint's steps 1 to 4 and calls migration_cost for ledger-svc once through the
+MCP client directly, not through the model. This needs no AWS credentials: set none, not even
 dummy ones. The first runs with
 ATX_OTEL_STRIP_TOOL_PAYLOADS=true: show me what strip_tool_payloads returned, the tool result and
 the span line. The second runs without that variable and skips the exit of step 2: show me its
@@ -135,7 +136,7 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
@@ -175,11 +176,13 @@ agentCard.capabilities.allowChatWhenJobTerminated, and its publish_agent_version
 
 Then, read-only, in the same script: with registry_client from
 agent_builder_mcp.tools.registry._client, poll get_agent_version for up to 2 minutes until
-version 1.0.0 is ACTIVE, and show its jobOrchestrator and jobOrchestratorMetadata.chatUILabel.
+version 1.0.0 is ACTIVE, and show its status.
 Do not deregister or delete anything.
 ```
 
-Expected: `success: true`, version 1.0.0 `ACTIVE`, jobOrchestrator `true`, chat UI label as above.
+Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
+and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
+`GetAgentVersion` output, so the parsed reply does not show them.
 
 ## 5. Use it in AWS Transform
 
