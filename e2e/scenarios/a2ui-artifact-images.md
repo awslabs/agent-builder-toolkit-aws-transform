@@ -15,8 +15,8 @@ simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e
   "workspace": "toolkit-pr-e2e",
   "job": "Image-Demo",
   "chat": {
-    "show-image": {"has": ["{\"id\": \"root\", \"component\": \"Image\""],
-                   "lacks": ["unknown component", "Error:"]},
+    "show-image": {"has": ["\"component\": \"Image\""],
+                   "lacks": ["unknown component", "Error: fix all of these"]},
     "url-image": {"has": ["Image.src must be an object"],
                   "lacks": ["unknown component"]}
   }
@@ -24,8 +24,8 @@ simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e
 ```
 
 Both `chat` strings come from the SDK's `render_a2ui_surface` tool, not from a prompt: the first
-is the start of the component list of the block that the tool builds (the SDK adds the `root` ID
-and replaces any copy that the model changed), the second is the tool's error for an image whose
+is the component name in the block that the tool builds (the SDK replaces any copy that the model
+changed), the second is the tool's error for an image whose
 `src` is a URL. Before this change the catalog has no `Image`, so the tool answers both messages
 with `unknown component 'Image'`. The artifact ID is made up and the agent uploads no image, so
 the run checks the block that the agent sends, not the picture that the web app draws.
@@ -99,11 +99,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds render_a2ui_surface and that both A2UI platform
-skills are loaded, and call render_a2ui_surface twice: once with an Image whose src has only the
-artifact ID net-diagram-01, and once with an Image whose src is the string
-https://example.com/logo.png. Show me both results. Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave, and writes only in
+the agent folder or /tmp. Build the agent the way the container's entrypoint does, check that the
+model's tool list holds render_a2ui_surface and that both A2UI platform skills are loaded, and call
+render_a2ui_surface twice: once with an Image whose src has only the artifact ID net-diagram-01, and
+once with an Image whose src is the string https://example.com/logo.png. Show me both results. Do
+not build or deploy yet.
 ```
 
 Expected: the tool list holds `render_a2ui_surface`, both skills are loaded, the first call returns
