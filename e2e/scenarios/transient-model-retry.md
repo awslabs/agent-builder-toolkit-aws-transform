@@ -175,11 +175,13 @@ agentCard.capabilities.allowChatWhenJobTerminated, and its publish_agent_version
 
 Then, read-only, in the same script: with registry_client from
 agent_builder_mcp.tools.registry._client, poll get_agent_version for up to 2 minutes until
-version 1.0.0 is ACTIVE, and show its jobOrchestrator and jobOrchestratorMetadata.chatUILabel.
+version 1.0.0 is ACTIVE, and show its status.
 Do not deregister or delete anything.
 ```
 
-Expected: `success: true`, version 1.0.0 `ACTIVE`, jobOrchestrator `true`, chat UI label as above.
+Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
+and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
+`GetAgentVersion` output, so the parsed reply does not show them.
 
 ## 6. Use it in AWS Transform
 
