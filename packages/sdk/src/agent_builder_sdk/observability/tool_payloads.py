@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Keep MCP tool arguments and results off exported spans.
+"""Keep MCP tool arguments and results off the exported ADOT MCP spans.
 
 The MCP instrumentation of the AWS Distro for OpenTelemetry (ADOT) writes the arguments and the
 result of every tool call onto its span, and has no setting to turn that off. Tool payloads can
@@ -99,6 +99,11 @@ def strip_tool_payloads(kept_arguments: Optional[Mapping[str, Collection[str]]] 
     and no ``gen_ai.tool.call.arguments``. An error span keeps its status code, ``error.type``
     and the exception type, but not the exception message. Call it once at process start, before
     the first MCP call. A second call does nothing.
+
+    Covers the ADOT MCP spans only. Strands records the same tool input and output on its own
+    spans (tool, model and event loop). To redact those, set
+    ``OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_unredacted_attributes=`` before the process starts, on a
+    Strands version that supports it.
 
     Args:
         kept_arguments: Tool name to the top-level argument names kept on that tool's span, for
