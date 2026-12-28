@@ -115,7 +115,7 @@ atx-agent-builder):
   mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
