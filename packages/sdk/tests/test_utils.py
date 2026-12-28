@@ -27,6 +27,7 @@ from agent_builder_sdk.utils import (
     describe_agent_result,
     extract_source_information,
     extract_text_from_strands_agent_response,
+    get_platform_skills_contract_prompt,
     get_prompt,
     mcp_session_active,
     process_extension_handlers,
@@ -140,6 +141,17 @@ def test_extract_text_from_strands_agent_response(content: list[ContentBlock], e
     actual = extract_text_from_strands_agent_response(result)
 
     assert actual == expected
+
+
+def test_extract_text_from_strands_agent_response_skips_reasoning_quietly(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reasoning = {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig"}}}
+    message = Message(content=[reasoning, {"text": "hello"}], role="assistant")
+    result = AgentResult("end_turn", message, EventLoopMetrics(), state=None)
+
+    assert extract_text_from_strands_agent_response(result) == "hello"
+    assert "non-text content block" not in caplog.text
 
 
 class TestTransformEndpointConfig:
@@ -1179,6 +1191,13 @@ class TestWriteContentToFile:
 
             # Verify directory was created
             assert os.path.exists(os.path.dirname(file_path))
+
+
+def test_get_platform_skills_contract_prompt_ships() -> None:
+    # Reads the real prompt file (no mock) through importlib.resources.
+    contract = get_platform_skills_contract_prompt()
+    assert "Orient, then plan" in contract
+    assert "plan step id" in contract
 
 
 def _assert_tool_uses_immediately_resolved(messages):

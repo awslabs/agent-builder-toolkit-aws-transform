@@ -53,6 +53,8 @@
     - [May I use langgraph to build my agent instead of strands agent?](#may-i-use-langgraph-to-build-my-agent-instead-of-strands-agent)
     - [How the orchestrator agent select subagents?](#how-the-orchestrator-agent-select-subagents)
     - [What's the difference between BaseAgent AgentRuntimeServer and the traditional CLI approach?](#whats-the-difference-between-baseagent-agentruntimeserver-and-the-traditional-cli-approach)
+    - [How can my agent show tables, forms, or charts in chat?](#how-can-my-agent-show-tables-forms-or-charts-in-chat)
+    - [How can my agent read files from a customer's S3 bucket?](#how-can-my-agent-read-files-from-a-customers-s3-bucket)
   - [HITL (Human-in-the-Loop) Task FAQs](#hitl-human-in-the-loop-task-faqs)
     - [What are HITL (Human-in-the-Loop) Tasks?](#what-are-hitl-human-in-the-loop-tasks)
     - [HITL (Human-in-the-Loop) blocking vs non-blocking](#hitl-human-in-the-loop-blocking-vs-non-blocking)
@@ -97,6 +99,7 @@
         - [When to Use Each Strategy](#when-to-use-each-strategy)
         - [Components](#components)
         - [Usage](#usage)
+      - [Storing a Reduced Conversation History](#storing-a-reduced-conversation-history)
     - [Configuration](#configuration)
       - [Required Environment Variables](#required-environment-variables)
       - [Optional Environment Variables](#optional-environment-variables)
@@ -672,9 +675,9 @@ Minimal IAM user/role policy:
 }
 ```
 
-Default Bedrock Model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+Default Bedrock Model: us.anthropic.claude-sonnet-5-5
 
-IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-4-5-20250929-v1:0" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-4-5-20250929-v1:0" instead.
+IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-5-5" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-5-5" instead.
 
 NOTE: When adding permissions for transform-agents using the IAM console, it may show an Error indicating Invalid Service in Action (sample image below). This is because the service is not yet a public AWS Service. This is not a blocker, and clicking the Next should create the IAM policy.
 
@@ -1719,12 +1722,6 @@ A skill that declares a source uses `extensions.source`:
               "displayName": "S3 Source Code Connector",
               "required": true,
               "description": "S3 bucket for uploading and accessing .NET application source code."
-            },
-            {
-              "connectorTypeId": "platform|github|1",
-              "displayName": "GitHub Repository Connector",
-              "required": false,
-              "description": "GitHub repository for pulling source code and creating PRs."
             }
           ]
         }
@@ -2088,6 +2085,91 @@ AgentRuntimeServer: Designed for Bedrock AgentCore, uses JSON-RPC, single endpoi
 - Base Agent Package: Supports both approaches through different entry points
 
 Both use the same BaseOrchestrator and agent factory pattern, so you can switch between deployment models with minimal code changes.
+
+### How can my agent show tables, forms, or charts in chat?
+
+Send an A2UI surface. Form submissions come back to your agent as a chat message with the `/form/*` values.
+
+- **LLM orchestrators**: create the orchestrator with `enable_platform_skills=True`. That loads the `a2ui-rendering` and `a2ui-ux-patterns` skills and adds two tools: `render_a2ui_surface`, which validates a nested component tree against the catalog and returns the block to put in the reply, and `suggest_replies`, which attaches one-click reply suggestions. If the reply has no block for a surface rendered in that turn, the SDK adds it: before the reply text on `message/send`, after it on `message/stream`.
+- **Code**: build the block yourself.
+
+```python
+from agent_builder_sdk.ui_chat.a2ui import build_a2ui_block
+
+block = build_a2ui_block(
+    "migration-preferences",
+    {"component": "SpaceBetween", "children": [
+        {"component": "FormField", "label": "Target region", "children": [
+            {"component": "Input", "value": {"path": "/form/region"}}]},
+        {"component": "SubmitButton", "children": "Submit"},
+    ]},
+    {"form": {"region": ""}},
+)
+reply = f"Pick a target region.\n\n{block}"
+```
+
+The AWS Transform web app renders an `atx-a2ui` fenced block in a chat message as an interactive surface built from the `atx-hitl/v1` component catalog (tables, forms with validation, charts, Mermaid diagrams, side panels).
+
+`build_a2ui_block` raises `A2UIValidationError` with every problem it finds (unknown components or props, missing required props, broken child references, bound paths with no initial value). An agent that returns an A2A task can put `build_a2ui_messages(...)` in the task artifact metadata under `A2UI_EXTENSION_KEY` instead. The full protocol and catalog ship with the SDK under `platform_skills/a2ui-rendering/references/`.
+
+### How can my agent read files from a customer's S3 bucket?
+
+Ask the user for the platform S3 connector with the MCP tool `create_platform_connector_hitl_task`, then get temporary credentials for it with the SDK class `ConnectorClient`.
+
+```
+1. model  -> create_platform_connector_hitl_task(step_id, "s3")
+2. user   -> creates or selects the connector in the task
+3. admin  -> an administrator of the target AWS account approves it (status PENDING becomes ACTIVE)
+4. user   -> submits the task
+5. model  -> retrieve_hitl_output_as_string(hitl_task_id) returns {"connectorId": "..."} in its payload
+6. agent  -> your code gets temporary credentials for the connector and calls S3
+```
+
+The connector type is `platform|s3|1`. It works for every agent. Its settings are `s3BucketArn` (required) and `s3BucketKmsKeyArn` (optional: the ARN of a KMS key, not of an alias).
+
+In a custom tool, with the connector id that the model passes:
+
+```python
+import logging
+import re
+
+import boto3
+from agent_builder_sdk.agentic_framework.client_factory import create_agentic_api_client
+from agent_builder_sdk.agentic_framework.connector import ConnectorClient
+from agent_builder_sdk.env_var import get_agent_context_from_env
+
+# At DEBUG, botocore logs requests and responses, and they hold secrets. The SDK's
+# configure_logging() sets DEBUG when STAGE is not prod.
+logging.getLogger("botocore").setLevel(logging.INFO)
+ctx = get_agent_context_from_env()
+connector_client = ConnectorClient(workspace_id=ctx.workspace_id, job_id=ctx.job_id,
+                                   agent_instance_id=ctx.agent_instance_id,
+                                   client=create_agentic_api_client())
+info = connector_client.get_connector(connector_id)
+account = info.get("accountConnection", {}).get("awsAccountConnection", {})
+status = account.get("status", "not connected to an AWS account")
+if status != "ACTIVE":
+    raise RuntimeError(f"Connector {connector_id} is {status}: it needs approval first")
+arn = info.get("configuration", {}).get("s3BucketArn", "")
+match = re.fullmatch(r"arn:aws[\w-]*:s3:::([^/]+)", arn)
+if not match:
+    raise ValueError(f"Connector {connector_id}: {arn!r} is not an S3 bucket ARN")
+bucket = match.group(1)
+creds = connector_client.get_temporary_credentials_for_connector(connector_id)
+s3 = boto3.client("s3", aws_access_key_id=creds["accessKey"],
+                  aws_secret_access_key=creds["secretKey"], aws_session_token=creds["accessToken"])
+```
+
+- Check the connector status before you ask for credentials, as the sample does. The web application enables the Submit button of the task only after the approval, but the model can pass any connector id. For a connector that is not ACTIVE, `get_temporary_credentials_for_connector` raises a `ValidationException` that says the connector "is not in active state".
+- A connector belongs to its workspace. Another job in the same workspace can use it with no new task, and the write prefix is then that job's `transform-output/<jobId>/`. A connector of another workspace is not found (`ResourceNotFoundException`).
+- The credentials last about one hour. Call `get_temporary_credentials_for_connector` again after that.
+- The credentials allow reading the bucket and writing under `transform-output/<jobId>/`.
+- Never return key material to the model. Keep the `botocore` logger at INFO or above in an agent that uses these credentials: at DEBUG, botocore logs the session token of each request.
+- Give the model only the fields of the `get_connector` response that the agent needs, for example the status and the bucket ARN, never the whole response: it also holds `accountConnection.awsAccountConnection.connectionToken`.
+- The tool needs the step id of an existing job plan step. A subagent cannot create plan steps (`put_job_plan` is not among its tools by default), so it gets the step id from its orchestrator.
+- The error "Partner '<name>' is not authorized to access this type of connector" means that the connector has a workload-owned type. Ask for the platform connector instead.
+- An agent that is allowlisted for a mainframe or .NET modernization S3 connector type also gets `create_platform_connector_hitl_task`. To keep its type, its system prompt asks for that connector by name (for example "the mainframe modernization S3 connector"), or the agent hides the new tool: pass `excluded_mcp_tool_names={"create_platform_connector_hitl_task"}` to the `BaseOrchestrator`, `AsyncBaseOrchestrator`, `BaseSubagent` or `AsyncBaseSubagent` constructor, or to `create_default_async_orchestrator_with_subagent`. The other `create_default_*` helpers do not take it: the orchestrator helpers raise `TypeError`, and the subagent helpers ignore it.
+- The customer-side setup (who approves the connector, the connector role) is in the [AWS Transform User Guide](https://docs.aws.amazon.com/transform/latest/userguide/transform-user-connectors.html).
 
 ## HITL (Human-in-the-Loop) Task FAQs
 
@@ -2809,6 +2891,43 @@ server = AgentRuntimeServer(
 )
 ```
 
+#### Storing a Reduced Conversation History
+
+The SDK does not summarize or trim history itself. If you give your orchestrator a Strands conversation manager that does, store its result: history is read from the conversation repository at the start of every turn, so a reduction that only changes `agent.messages` is gone on the next turn.
+
+```
+turn N     agent.messages : m0 m1 m2 m3 m4 m5       the manager folds m0..m3 into S
+           repository     : m0 m1 m2 m3 m4 m5  -- fold_history_for_agent -->  S m4 m5
+turn N+1   agent.messages : S m4 m5 + new prompt    read from the repository
+```
+
+| Call | Effect |
+|---|---|
+| `repository.fold_history_for_agent(folded, replacement, agent)` | Replaces the stored `folded` messages with `replacement` and returns `True`. The file is rewritten atomically. Messages added to the store while you summarize are kept. |
+| `server.checkpoint_service.request_checkpoint()` | Takes a checkpoint on the next background pass (about 10 seconds) instead of at the next trigger, so a restore keeps the reduction. A failed attempt is retried, three attempts in all. Does nothing when checkpointing is off. |
+
+Inside your manager, where `split` is the number of oldest messages you reduce and `summary` is the user-role message you built from them:
+
+```python
+folded = agent.messages[:split]
+replacement = [summary, {"role": "assistant", "content": [{"text": "Understood."}]}]
+agent.messages[:] = replacement + agent.messages[split:]
+if repository.fold_history_for_agent(folded, replacement, agent):
+    server.checkpoint_service.request_checkpoint()
+```
+
+Use the same `FileMultiSourceConversationRepository` instance for the manager and for `ConversationHookProvider(repository=...)`. Pass the manager as `conversation_manager=` when you construct your orchestrator class; `create_default_orchestrator` does not take it.
+
+| Rule | Reason |
+|---|---|
+| `folded` holds the oldest messages of `agent.messages`, as the objects you read (a copy must keep its `tracking_id`). | `replacement` becomes the start of the stored history. Anything stored before the first folded message is removed with it, so put in `replacement` what must stay. |
+| End `replacement` with an assistant message when the next kept message is the user's. | Two user messages in a row are read as an interrupted turn, and the next load puts a placeholder reply between them. |
+| Call it from the turn that reduces (`reduce_context` or `apply_management`). | The conversation to fold is the one of the running turn. |
+| Check the return value. | `False` means the stored history is unchanged: no folded message is stored, the write failed, or the turn is a system notification (that history is shared by every user and is never folded). |
+| In a user's turn, leave system notifications out of the summary, or accept that the model reads them twice. They are the `.message` objects in `repository.conversations[MessageSourceType.NOTIFICATION.value][DEFAULT_SOURCE_ID]` (names from `agent_builder_sdk.orchestrator_strands.conversation.constants`). | A user's view holds the whole notification history after the user's own, and it is not stored for that user. The fold does not remove those messages, every later view of the user holds them again, and the view never gets smaller than the notification history. |
+| On a Strands release whose `Message` type has no `tracking_id` key, fold only the message objects you read. | There the SDK adds no id to messages (that release would send the key to the model), so a deep copy of a message is not matched and stays in the store. |
+| A custom `ConversationRepository` must override `fold_history_for_agent`. | The default raises `NotImplementedError`. |
+
 ### Configuration
 
 #### Required Environment Variables
@@ -3252,13 +3371,18 @@ Request Parameters:
 ```
 - requestContext (RequestContext) - REQUIRED
 - nextToken (String) - Pagination token
-- maxResults (Integer) - Max results per page (1-100)
+- maxResults (Integer) - Max results per page
 ```
 
 Response:
 
 ```
-- connectors (List) - REQUIRED - List of connectors
+- connectorsList (List) - List of connectors
+  - connectorId (String) - REQUIRED - UUID of the connector
+  - connectorName (String)
+  - description (String)
+  - connectorType (String)
+  - targetRegions (List)
 - nextToken (String) - Next pagination token
 ```
 
@@ -3270,10 +3394,26 @@ Request Parameters:
 
 ```
 - requestContext (RequestContext) - REQUIRED
-- connectorId (String) - REQUIRED - Connector identifier
+- connectorId (String) - REQUIRED - UUID of the connector
 ```
 
-Response: - connector (Connector) - REQUIRED - Connector details
+Response:
+
+```
+- connectorName (String) - Connector name
+- description (String) - Connector description
+- connectorType (String) - Connector type
+- configuration (Map<String, String>) - Connector type specific settings, for example the S3 bucket ARN
+- accountConnection (AccountConnection)
+  - awsAccountConnection (AwsAccountConnection)
+    - status (String) - ACTIVE, PENDING or REJECTED
+    - createdDate (Timestamp)
+    - expirationDate (Timestamp)
+    - accountId (String)
+    - roleArn (String)
+    - connectionToken (String)
+- targetRegions (List) - Target regions of the connector
+```
 
 ### GetTemporaryCredentialsForConnector
 
@@ -3283,15 +3423,21 @@ Request Parameters:
 
 ```
 - requestContext (RequestContext) - REQUIRED
-- connectorId (String) - REQUIRED - Connector identifier
-- durationSeconds (Integer) - Credential duration (900-43200 seconds)
+- connectorId (String) - REQUIRED - UUID of the connector
+- targetRegion (String) - Target region
 ```
 
 Response:
 
 ```
-- credentials (TemporaryCredentials) - REQUIRED - SENSITIVE - Temporary credentials
-- expiration (Timestamp) - REQUIRED - Credential expiration time
+- temporaryCredentials (TemporaryCredentials)
+  - awsTemporaryCredentials (AwsTemporaryCredentials)
+    - accessKey (String) - SENSITIVE
+    - secretKey (String) - SENSITIVE
+    - accessToken (String) - SENSITIVE
+    - expirationTime (Timestamp) - Credential expiration time
+- connectorConfiguration (Map<String, String>) - Connector type specific settings
+- targetRegion (String) - Target region
 ```
 
 ### RefreshAuthToken
@@ -4198,6 +4344,8 @@ Output schema
 
 Input schema
 
+The input artifact must hold this object under a top-level `properties` key (`{"properties": {"connector": {...}}}`), as `create_platform_connector_hitl_task` does.
+
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4211,7 +4359,7 @@ Input schema
       "properties": {
         "connectorType": {
           "type": "string",
-          "description": "The type of connector required (e.g. '.NET', 'AWS', 'VMware'). This is used to identify the connector in the system."
+          "description": "The id of the connector type required, in owner|shortName|version form (for example 'platform|s3|1'). This is used to identify the connector in the system."
         },
         "title": {
           "type": "string",
@@ -4373,7 +4521,7 @@ AWS Transform integration with Genesis
 | atx_agent/restore | State restoration | invocationContext |
 | atx_agent/stop | Graceful shutdown | jobMetadata |
 | message/send | A2A messaging | metadata.ATX_A2A.AgentInitializationContext |
-| tasks/get | Task retrieval | metadata.agentInitializationContext |
+| tasks/get | Task retrieval | metadata.ATX_A2A.AgentInitializationContext (metadata.agentInitializationContext is still accepted) |
 
 | Endpoint | Method | Purpose | Usage |
 | --- | --- | --- | --- |
