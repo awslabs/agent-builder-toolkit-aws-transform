@@ -53,6 +53,7 @@
     - [May I use langgraph to build my agent instead of strands agent?](#may-i-use-langgraph-to-build-my-agent-instead-of-strands-agent)
     - [How the orchestrator agent select subagents?](#how-the-orchestrator-agent-select-subagents)
     - [What's the difference between BaseAgent AgentRuntimeServer and the traditional CLI approach?](#whats-the-difference-between-baseagent-agentruntimeserver-and-the-traditional-cli-approach)
+    - [How can my agent show tables, forms, or charts in chat?](#how-can-my-agent-show-tables-forms-or-charts-in-chat)
     - [How can my agent read files from a customer's S3 bucket?](#how-can-my-agent-read-files-from-a-customers-s3-bucket)
   - [HITL (Human-in-the-Loop) Task FAQs](#hitl-human-in-the-loop-task-faqs)
     - [What are HITL (Human-in-the-Loop) Tasks?](#what-are-hitl-human-in-the-loop-tasks)
@@ -98,6 +99,7 @@
         - [When to Use Each Strategy](#when-to-use-each-strategy)
         - [Components](#components)
         - [Usage](#usage)
+      - [Storing a Reduced Conversation History](#storing-a-reduced-conversation-history)
     - [Configuration](#configuration)
       - [Required Environment Variables](#required-environment-variables)
       - [Optional Environment Variables](#optional-environment-variables)
@@ -673,9 +675,9 @@ Minimal IAM user/role policy:
 }
 ```
 
-Default Bedrock Model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+Default Bedrock Model: us.anthropic.claude-sonnet-5-5
 
-IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-4-5-20250929-v1:0" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-4-5-20250929-v1:0" instead.
+IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-5-5" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-5-5" instead.
 
 NOTE: When adding permissions for transform-agents using the IAM console, it may show an Error indicating Invalid Service in Action (sample image below). This is because the service is not yet a public AWS Service. This is not a blocker, and clicking the Next should create the IAM policy.
 
@@ -2084,6 +2086,32 @@ AgentRuntimeServer: Designed for Bedrock AgentCore, uses JSON-RPC, single endpoi
 
 Both use the same BaseOrchestrator and agent factory pattern, so you can switch between deployment models with minimal code changes.
 
+### How can my agent show tables, forms, or charts in chat?
+
+Send an A2UI surface. Form submissions come back to your agent as a chat message with the `/form/*` values.
+
+- **LLM orchestrators**: create the orchestrator with `enable_platform_skills=True`. That loads the `a2ui-rendering` and `a2ui-ux-patterns` skills and adds two tools: `render_a2ui_surface`, which validates a nested component tree against the catalog and returns the block to put in the reply, and `suggest_replies`, which attaches one-click reply suggestions. If the reply has no block for a surface rendered in that turn, the SDK adds it: before the reply text on `message/send`, after it on `message/stream`.
+- **Code**: build the block yourself.
+
+```python
+from agent_builder_sdk.ui_chat.a2ui import build_a2ui_block
+
+block = build_a2ui_block(
+    "migration-preferences",
+    {"component": "SpaceBetween", "children": [
+        {"component": "FormField", "label": "Target region", "children": [
+            {"component": "Input", "value": {"path": "/form/region"}}]},
+        {"component": "SubmitButton", "children": "Submit"},
+    ]},
+    {"form": {"region": ""}},
+)
+reply = f"Pick a target region.\n\n{block}"
+```
+
+The AWS Transform web app renders an `atx-a2ui` fenced block in a chat message as an interactive surface built from the `atx-hitl/v1` component catalog (tables, forms with validation, charts, Mermaid diagrams, side panels).
+
+`build_a2ui_block` raises `A2UIValidationError` with every problem it finds (unknown components or props, missing required props, broken child references, bound paths with no initial value). An agent that returns an A2A task can put `build_a2ui_messages(...)` in the task artifact metadata under `A2UI_EXTENSION_KEY` instead. The full protocol and catalog ship with the SDK under `platform_skills/a2ui-rendering/references/`.
+
 ### How can my agent read files from a customer's S3 bucket?
 
 Ask the user for the platform S3 connector with the MCP tool `create_platform_connector_hitl_task`, then get temporary credentials for it with the SDK class `ConnectorClient`.
@@ -2862,6 +2890,43 @@ server = AgentRuntimeServer(
         storage_dir="/tmp/my_agent"
 )
 ```
+
+#### Storing a Reduced Conversation History
+
+The SDK does not summarize or trim history itself. If you give your orchestrator a Strands conversation manager that does, store its result: history is read from the conversation repository at the start of every turn, so a reduction that only changes `agent.messages` is gone on the next turn.
+
+```
+turn N     agent.messages : m0 m1 m2 m3 m4 m5       the manager folds m0..m3 into S
+           repository     : m0 m1 m2 m3 m4 m5  -- fold_history_for_agent -->  S m4 m5
+turn N+1   agent.messages : S m4 m5 + new prompt    read from the repository
+```
+
+| Call | Effect |
+|---|---|
+| `repository.fold_history_for_agent(folded, replacement, agent)` | Replaces the stored `folded` messages with `replacement` and returns `True`. The file is rewritten atomically. Messages added to the store while you summarize are kept. |
+| `server.checkpoint_service.request_checkpoint()` | Takes a checkpoint on the next background pass (about 10 seconds) instead of at the next trigger, so a restore keeps the reduction. A failed attempt is retried, three attempts in all. Does nothing when checkpointing is off. |
+
+Inside your manager, where `split` is the number of oldest messages you reduce and `summary` is the user-role message you built from them:
+
+```python
+folded = agent.messages[:split]
+replacement = [summary, {"role": "assistant", "content": [{"text": "Understood."}]}]
+agent.messages[:] = replacement + agent.messages[split:]
+if repository.fold_history_for_agent(folded, replacement, agent):
+    server.checkpoint_service.request_checkpoint()
+```
+
+Use the same `FileMultiSourceConversationRepository` instance for the manager and for `ConversationHookProvider(repository=...)`. Pass the manager as `conversation_manager=` when you construct your orchestrator class; `create_default_orchestrator` does not take it.
+
+| Rule | Reason |
+|---|---|
+| `folded` holds the oldest messages of `agent.messages`, as the objects you read (a copy must keep its `tracking_id`). | `replacement` becomes the start of the stored history. Anything stored before the first folded message is removed with it, so put in `replacement` what must stay. |
+| End `replacement` with an assistant message when the next kept message is the user's. | Two user messages in a row are read as an interrupted turn, and the next load puts a placeholder reply between them. |
+| Call it from the turn that reduces (`reduce_context` or `apply_management`). | The conversation to fold is the one of the running turn. |
+| Check the return value. | `False` means the stored history is unchanged: no folded message is stored, the write failed, or the turn is a system notification (that history is shared by every user and is never folded). |
+| In a user's turn, leave system notifications out of the summary, or accept that the model reads them twice. They are the `.message` objects in `repository.conversations[MessageSourceType.NOTIFICATION.value][DEFAULT_SOURCE_ID]` (names from `agent_builder_sdk.orchestrator_strands.conversation.constants`). | A user's view holds the whole notification history after the user's own, and it is not stored for that user. The fold does not remove those messages, every later view of the user holds them again, and the view never gets smaller than the notification history. |
+| On a Strands release whose `Message` type has no `tracking_id` key, fold only the message objects you read. | There the SDK adds no id to messages (that release would send the key to the model), so a deep copy of a message is not matched and stays in the store. |
+| A custom `ConversationRepository` must override `fold_history_for_agent`. | The default raises `NotImplementedError`. |
 
 ### Configuration
 
@@ -4456,7 +4521,7 @@ AWS Transform integration with Genesis
 | atx_agent/restore | State restoration | invocationContext |
 | atx_agent/stop | Graceful shutdown | jobMetadata |
 | message/send | A2A messaging | metadata.ATX_A2A.AgentInitializationContext |
-| tasks/get | Task retrieval | metadata.agentInitializationContext |
+| tasks/get | Task retrieval | metadata.ATX_A2A.AgentInitializationContext (metadata.agentInitializationContext is still accepted) |
 
 | Endpoint | Method | Purpose | Usage |
 | --- | --- | --- | --- |
