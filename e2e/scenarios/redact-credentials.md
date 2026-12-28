@@ -67,7 +67,7 @@ step 2 runs the commit's own search code from the venv instead.
 The power's MCP server runs the released toolkit, so search the docs of the commit under test
 directly: with /kiro/.venv/bin/python, call the toolkit's own documentation search (the function
 behind its keyword_search MCP tool, in the agent_builder_mcp package installed there) twice: for
-"does the python code execution tool hide credentials in its output" and for "which log level
+"does the python code execution tool redact credentials in its output" and for "which log level
 setting does configure_logging read". From the results, answer in at most six lines: what the
 code execution tool does with credentials in its output, which environment variable sets the log
 level, and the doc entries you found.
@@ -116,12 +116,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: load the agent module the way the container's
-entrypoint does, set LOG_LEVEL the way the entrypoint does and call configure_logging(), and show
-me the effective level of the root logger and of the botocore logger, the model's tool list (it
-must hold python_repl) and the output of python_repl for the exact code of the system prompt.
-Show that output as python_repl returns it; do not print the file or the variable any other way.
-Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Load the agent
+module the way the container's entrypoint does, set LOG_LEVEL the way the entrypoint does and call
+configure_logging(), and show me the effective level of the root logger and of the botocore logger,
+the model's tool list (it must hold python_repl) and the output of python_repl for the exact code of
+the system prompt. Show that output as python_repl returns it; do not print the file or the variable
+any other way. Do not build or deploy yet.
 ```
 
 Expected: root logger `DEBUG`, botocore `INFO`, `python_repl` in the tool list, and the tool
