@@ -33,9 +33,11 @@ class Rule(NamedTuple):
 # keeps the scan linear on files with very long runs (minified or encoded data).
 RULES = (
     # Hosts under amazon.com, amazon.dev, aws.dev, a2z.com and a2z.org, except the public
-    # aws.amazon.com sites and the product API endpoints. "}" and ">" catch a host whose
-    # leading label is a template placeholder. A backslash that find_refs keeps ends a host, so an
-    # escape sequence such as "\n" cannot join a flagged host to an allowed one that would hide it.
+    # aws.amazon.com sites and the product API: its two domains and their prod endpoints. "}" and
+    # ">" catch a host whose leading label is a template placeholder. A backslash that find_refs
+    # keeps ends a host, so an escape sequence such as "\n" cannot join a flagged host to an
+    # allowed one that would hide it. A product endpoint whose stage is a placeholder matches from
+    # the dot after the placeholder. That match names no stage, so it is allowed.
     Rule(
         "host",
         re.compile(
@@ -43,7 +45,12 @@ RULES = (
             r"(?:[.-]amazon\.(?:com|dev)|\.aws\.dev|\.a2z\.(?:com|org))",
             re.IGNORECASE,
         ),
-        re.compile(r"(?:^|\.)(?:aws\.amazon\.com|elastic-gumby\.ai\.aws\.dev)$", re.IGNORECASE),
+        re.compile(
+            r"(?:(?:^|\.)aws\.amazon\.com"
+            r"|^(?:(?:(?:[a-z]{3})?\.prod)?\.(?:agenticapi|agent-registry-external)\.)?"
+            r"(?:us-gov\.)?elastic-gumby\.ai\.aws\.dev)$",
+            re.IGNORECASE,
+        ),
     ),
     # Addresses at amazon.com and amazon.dev, except the public code-of-conduct contact. The
     # name can be empty: "{alias}@domain" and a bare "@domain" suffix are addresses too.
@@ -89,6 +96,13 @@ FLAGGED_SAMPLES = tuple(
         # Near misses of the allowlists: an allowed form with more text before or after it.
         "x-aws.ama|zon.com",
         "x-elastic-gumby.ai.aw|s.dev",
+        "iad.made-up.agenticapi.elastic-gumby.ai.aw|s.dev",
+        "{airport}.made-up.agenticapi.elastic-gumby.ai.aw|s.dev",
+        "{airport}.made-up.elastic-gumby.ai.aw|s.dev",
+        "made-up.elastic-gumby.ai.aw|s.dev",
+        "iad.prod.made-up.elastic-gumby.ai.aw|s.dev",
+        "made-up.prod.agenticapi.elastic-gumby.ai.aw|s.dev",
+        "x.iad.prod.agenticapi.elastic-gumby.ai.aw|s.dev",
         "aws.ama|zon.com.made-up.a2|z.com",
         "x.opensource-codeofconduct@ama|zon.com",
         "AKI|AEXAMPLE012345678",
@@ -101,6 +115,11 @@ ALLOWED_SAMPLES = (
     r"docs\.aws\.amazon\.com",
     "iad.prod.agenticapi.elastic-gumby.ai.aws.dev",
     r"iad\.prod\.agenticapi\.elastic-gumby\.ai\.aws\.dev",
+    "pdt.prod.agenticapi.us-gov.elastic-gumby.ai.aws.dev",
+    "{airport}.prod.agenticapi.elastic-gumby.ai.aws.dev",
+    "{airport}.{stage}.agent-registry-external.elastic-gumby.ai.aws.dev",
+    "elastic-gumby.ai.aws.dev",
+    "us-gov.elastic-gumby.ai.aws.dev",
     "opensource-codeofconduct@amazon.com",
     "first.last@example.com",
     "AKIAIOSFODNN7EXAMPLE",
