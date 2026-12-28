@@ -56,7 +56,7 @@ Tools are grouped into six categories:
 
 ### Retrieval benchmark
 
-The bundled BM25 search is gated by a quality benchmark (47 golden queries across 6 categories):
+The bundled BM25 search is gated by a quality benchmark (50 golden queries across 6 categories):
 
 ```bash
 pip install -e .
