@@ -119,12 +119,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent and its server the way the container's
-entrypoint does, and show me the processor class the server registered for job status changes
-and for agent stop events, with their callbacks set. Call check_job_end_hook and show its result.
-Show that /tmp/job-scratch exists, then feed the server's own job status processor a notification
-from EXECUTING to FAILED and show that the folder is gone and the cleanup line was logged. Do not
-build or deploy yet.
+Then run a local check with no AWS calls: before it imports the agent, the check script sets
+STAGE=prod and patches botocore.endpoint.Endpoint.make_request to raise, so that no request can
+leave. Build the agent and its server the way the container's entrypoint does, and show me the
+processor class the server registered for job status changes and for agent stop events, with their
+callbacks set. Call check_job_end_hook and show its result. Show that /tmp/job-scratch exists, then
+feed the server's own job status processor a notification from EXECUTING to FAILED and show that the
+folder is gone and the cleanup line was logged. Do not build or deploy yet.
 ```
 
 Expected: the local check shows `JobStatusProcessor` and `OrchAgentStopProcessor` with their
