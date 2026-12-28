@@ -46,9 +46,9 @@ def _ensure_orchestrator_a2a(metadata: dict[str, Any]) -> list[str]:
     """Default and validate `a2aSupported` in registration metadata.
 
     The AWS Transform webapp only routes chat traffic to orchestrators whose
-    `jobOrchestratorMetadata.a2aSupported` is true. Once registered the field
-    cannot be changed (UpdateAgent does not accept jobOrchestratorMetadata),
-    so getting it wrong forces re-registering under a new agent name.
+    `jobOrchestratorMetadata.a2aSupported` is true. The registry's service model
+    requires the field at registration and has no jobOrchestratorMetadata in the
+    UpdateAgent input, so a wrong value means registering the agent again.
 
     When `jobOrchestrator` is true and `jobOrchestratorMetadata` is present,
     apply the missing→true / false→warn policy. Does NOT synthesize a
