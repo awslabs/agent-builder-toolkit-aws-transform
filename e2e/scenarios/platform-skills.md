@@ -58,15 +58,15 @@ step 2 runs the commit's own search code from the venv instead.
 The power's MCP server runs the released toolkit, so search the docs of the commit under test
 directly: with /kiro/.venv/bin/python, call the toolkit's own documentation search (the function
 behind its keyword_search MCP tool, in the agent_builder_mcp package installed there) for "how
-can my agent load the platform skills that ship with the SDK". The search shows only the start
+can my agent load the platform skills that ship with the SDK". The search shows only a part
 of each entry, so read the full text of the entries it finds. Then answer in at most six lines:
 name the SDK option, the function that takes it and the tool it adds, and cite the entries.
 ```
 
 Expected: the answer names `enable_platform_skills`, an option of
 `create_default_async_orchestrator_with_subagent`, and the `read_platform_skill_file` tool, and
-cites the SDK reference entries of both. Those entries hold this text only at the PR commit, so
-this also checks the PR's regenerated search index.
+cites the SDK reference entries of both. This also checks the search index that ships
+in the commit.
 
 ## 3. Build the agent
 
@@ -102,11 +102,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds the tools skills and read_platform_skill_file,
-print the name of every platform skill this agent loaded (the skills plugin loads them per
-agent), and call read_platform_skill_file for one reference file that a skill lists: it must
-return the file's text, not an error. Show me the results. Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave, and writes only in
+the agent folder or /tmp. Build the agent the way the container's entrypoint does, check that the
+model's tool list holds the tools skills and read_platform_skill_file, print the name of every
+platform skill this agent loaded (the skills plugin loads them per agent), and call
+read_platform_skill_file for one reference file that a skill lists: it must return the file's text,
+not an error. Show me the results. Do not build or deploy yet.
 ```
 
 Expected: the local check shows both tools, at least the eight platform skills that the `chat`
