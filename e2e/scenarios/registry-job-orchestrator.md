@@ -26,7 +26,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 ```
 
 The agent cannot call the registry itself, so the register step saves the toolkit's read-back to
-the test account's artifact bucket, and the agent's only tool reads it from there. On a toolkit
+the test account's artifact bucket, and its registry_readback tool reads it from there. On a toolkit
 that drops the two fields, the tool reports `job orchestrator missing, chat metadata missing`.
 
 ## 1. Install the toolkit from the pull request
@@ -66,8 +66,8 @@ from the AWS Transform Agent Registry. A later step saves that read-back as two 
 S3, so the agent never calls the registry itself.
 
 Fixed choices:
-- Create the orchestrator with the SDK's async agent factory and exactly one tool,
-  registry_readback. No MCP clients.
+- Create the orchestrator with the SDK's async agent factory and exactly one custom
+  tool, registry_readback (the factory adds its own memory tool). No MCP clients.
 - registry_readback takes no arguments. With boto3 in us-east-1 it reads the objects
   registry-readback/<agent name>/get_agent.json and registry-readback/<agent name>/get_agent_version.json
   from the bucket {artifact_bucket} (write the agent name into the source as a constant). For each
@@ -86,15 +86,18 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds registry_readback and nothing else, and call
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Build the agent the
+way the container's entrypoint does, check that the model's tool list holds registry_readback and
+the SDK's memory tool and nothing else, and call
 registry_readback with a stubbed S3 client three times: once where both objects hold a metadata
 with jobOrchestrator true and a jobOrchestratorMetadata with a chatUILabel, once where the
 metadata has neither key, and once where neither object exists. Show me the three results. Do not
 build or deploy yet.
 ```
 
-Expected: the local check shows the tool alone and three results that follow the rules above.
+Expected: the local check shows registry_readback and memory as the only tools, and three results
+that follow the rules above.
 
 ## 3. Build the image and deploy it
 
