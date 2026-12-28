@@ -9,7 +9,8 @@ from unittest import mock
 
 import pytest
 
-from agent_builder_sdk.messages.a2a_message_helper import send_message
+from agent_builder_sdk.messages.a2a_message_helper import A2A_MESSAGE_TARGETING_EXT, send_message
+from agent_builder_sdk.utils import A2A_CHAT_SUGGESTIONS_EXT
 
 
 class TestA2AMessageHelper:
@@ -48,6 +49,8 @@ class TestA2AMessageHelper:
         assert message_arg.kind == "message"
         assert message_arg.contextId == "ctx-123"
         assert message_arg.messageId is not None
+        assert message_arg.metadata is None
+        assert message_arg.extensions is None
 
     @pytest.mark.asyncio
     @mock.patch("agent_builder_sdk.messages.a2a_message_helper.get_a2a_manager")
@@ -120,3 +123,42 @@ class TestA2AMessageHelper:
         message_arg = call_args[1]["message"]
         assert message_arg.contextId == "ctx-789"
         assert message_arg.parts == [{"kind": "text", "text": "Progress update"}]
+
+    @pytest.mark.asyncio
+    @mock.patch("agent_builder_sdk.messages.a2a_message_helper.get_a2a_manager")
+    @mock.patch("agent_builder_sdk.messages.a2a_message_helper.asyncio.to_thread")
+    async def test_send_message_with_suggestions_and_targeting(self, mock_to_thread, mock_get_manager):
+        """Suggestions and targeting go into metadata and are declared as extensions."""
+        targeting = {"userSelection": "jobCreator"}
+
+        await send_message(
+            message="Pick a next step",
+            context_id="ctx-123",
+            target_agent_instance_id="ATX_CHAT",
+            suggestions=["Run tests", "Show plan"],
+            targeting=targeting,
+        )
+
+        message_arg = mock_to_thread.call_args[1]["message"]
+        assert message_arg.metadata == {
+            A2A_CHAT_SUGGESTIONS_EXT: ["Run tests", "Show plan"],
+            A2A_MESSAGE_TARGETING_EXT: targeting,
+        }
+        assert message_arg.extensions == [A2A_CHAT_SUGGESTIONS_EXT, A2A_MESSAGE_TARGETING_EXT]
+
+    @pytest.mark.asyncio
+    @mock.patch("agent_builder_sdk.messages.a2a_message_helper.get_a2a_manager")
+    @mock.patch("agent_builder_sdk.messages.a2a_message_helper.asyncio.to_thread")
+    async def test_send_message_with_only_suggestions(self, mock_to_thread, mock_get_manager):
+        """Empty targeting adds no targeting extension."""
+        await send_message(
+            message="Done",
+            context_id="ctx-123",
+            target_agent_instance_id="ATX_CHAT",
+            suggestions=["Open report"],
+            targeting={},
+        )
+
+        message_arg = mock_to_thread.call_args[1]["message"]
+        assert message_arg.metadata == {A2A_CHAT_SUGGESTIONS_EXT: ["Open report"]}
+        assert message_arg.extensions == [A2A_CHAT_SUGGESTIONS_EXT]
