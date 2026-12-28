@@ -68,8 +68,8 @@ in a new /kiro folder of the same name, with the source under src/orchestrator/.
 installed SDK source in /kiro/.venv, including its observability package.
 
 Goal: in an AWS Transform job chat, the agent answers questions about the migration cost of a
-fixed application inventory through a tool that an MCP server serves. The agent's traces must
-never carry what the tool was called with or what it returned: these can be customer data.
+fixed application inventory through a tool that an MCP server serves. The agent's MCP spans
+must never carry what the tool was called with or what it returned: these can be customer data.
 
 Fixed choices:
 - An MCP server in src/orchestrator/cost_server.py, built with FastMCP from the mcp package and
@@ -104,7 +104,8 @@ Fixed choices:
 
 Then run a local check with no AWS calls, in two new processes of /kiro/.venv/bin/python. Each
 one runs the entrypoint's steps 1 to 4 and then calls migration_cost for ledger-svc once through
-the MCP client directly, not through the model. The first runs with
+the MCP client directly, not through the model. This needs no AWS credentials: set none, not even
+dummy ones. The first runs with
 ATX_OTEL_STRIP_TOOL_PAYLOADS=true: show me what strip_tool_payloads returned, the tool result and
 the span line. The second runs without that variable and skips the exit of step 2: show me its
 span line. Do not build or deploy yet.
