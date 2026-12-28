@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import uuid
+from dataclasses import replace
 from typing import Optional, Sequence
 
 from strands.agent import AgentResult
@@ -32,7 +33,7 @@ from agent_builder_sdk.env_var import get_agent_context_from_env
 from agent_builder_sdk.extensions.base_extension_handler import BaseExtensionHandler
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.message_queue import QueueResponse, QueueService
-from agent_builder_sdk.message_queue.interface import RequestPriority
+from agent_builder_sdk.message_queue.interface import RequestPriority, RequestStatus
 from agent_builder_sdk.task.task_manager import TaskManager
 from agent_builder_sdk.ui_chat.a2ui import add_missing_surfaces
 from agent_builder_sdk.utils import (
@@ -45,6 +46,22 @@ from agent_builder_sdk.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+FAILED_TURN_MESSAGE = (
+    "Something went wrong and I could not finish that request. "
+    "Please try again, or split it into smaller steps."
+)
+_CHAT_SENDER = "ATX_CHAT"
+_FAILED_STATUSES = frozenset({RequestStatus.FAILED, RequestStatus.TIMEOUT})
+
+
+def _default_failed_turn_reply(response: QueueResponse) -> QueueResponse:
+    return QueueResponse(
+        request_id=response.request_id,
+        context_id=response.context_id,
+        task_id=response.task_id,
+        message=FAILED_TURN_MESSAGE,
+    )
 
 
 class MessageHandler:
@@ -69,6 +86,7 @@ class MessageHandler:
         delayed_timeout: int = DEFAULT_SEND_MESSAGE_DELAYED_TIMEOUT_SECONDS,
         extension_handlers: Optional[Sequence[BaseExtensionHandler]] = None,
         task_manager: Optional[TaskManager] = None,
+        reply_on_failed_turn: bool = False,
     ):
         """
         Initialize MessageHandler for either queued or direct processing.
@@ -80,6 +98,9 @@ class MessageHandler:
             delayed_timeout: Extended timeout for delayed responses
             extension_handlers: List of extension handlers for processing A2A extensions (e.g., acknowledgment)
             task_manager: TaskManager for task creation and management (optional, experimental)
+            reply_on_failed_turn: When a queued chat turn fails or times out, answer the chat
+                with ``failed_turn_reply`` instead of an error. Off by default: the error is
+                returned within the sync window, and nothing is sent after it.
 
         Note:
             Only one of queue or agent should be provided, not both.
@@ -100,6 +121,7 @@ class MessageHandler:
         self._delayed_timeout = delayed_timeout
         self.extension_handlers = extension_handlers
         self.task_manager = task_manager
+        self.reply_on_failed_turn = reply_on_failed_turn
 
     async def send_message(self, request: InvocationRequest) -> SendMessageOutput:
         """Process a message request and return the agent's response."""
@@ -328,6 +350,9 @@ class MessageHandler:
                         message="I'm working on your request and will get back to you shortly.",
                     )
 
+                if response and self._is_failed_chat_turn(response, message_info.sender):
+                    response = await self._reply_to_failed_turn(response)
+
                 result = convert_queue_response_to_send_message_output(
                     response, request.message, context.agent_instance_id
                 )
@@ -349,6 +374,41 @@ class MessageHandler:
                 logger.debug(f"request_id={request_id} response={result}")
                 return result
 
+    def _is_failed_chat_turn(self, response: QueueResponse, sender: Optional[str]) -> bool:
+        # Chat only: a calling agent would run the reply text as a new turn of its own.
+        # A turn that raised with no text has an empty error_message, so check the status too.
+        failed = bool(response.error_message) or response.status in _FAILED_STATUSES
+        return self.reply_on_failed_turn and failed and sender == _CHAT_SENDER
+
+    async def _reply_to_failed_turn(self, response: QueueResponse) -> QueueResponse:
+        logger.warning(f"Request {response.request_id} failed: {response.error_message}")
+        try:
+            reply = await self.failed_turn_reply(response)
+        except Exception:
+            logger.exception("failed_turn_reply raised; replying with FAILED_TURN_MESSAGE")
+            return _default_failed_turn_reply(response)
+        # The stored message of a failed turn can be its error text: never echo it.
+        if not reply.message or reply.message == response.message:
+            return _default_failed_turn_reply(response)
+        # A copy of the stored response still carries its error, which the conversion would
+        # send in place of the text; copy the lists, which the conversion appends to.
+        return replace(
+            reply,
+            status=RequestStatus.COMPLETED,
+            error_message=None,
+            metadata=dict(reply.metadata),
+            extensions=list(reply.extensions),
+        )
+
+    async def failed_turn_reply(self, response: QueueResponse) -> QueueResponse:
+        """Return the chat reply for a failed queued turn.
+
+        The default is ``FAILED_TURN_MESSAGE``, without the error text. Override to localize
+        or reword it; an empty reply, or one that repeats the stored message, falls back to
+        the default.
+        """
+        return _default_failed_turn_reply(response)
+
     async def _handle_delayed_response(
         self, request_id: str, sender: str, original_message: A2AMessage
     ):
@@ -368,6 +428,8 @@ class MessageHandler:
             if delayed_response:
                 logger.info(f"Received delayed response for request: {request_id}")
                 logger.debug(f"request_id={request_id} response={delayed_response}")
+                if self._is_failed_chat_turn(delayed_response, sender):
+                    delayed_response = await self._reply_to_failed_turn(delayed_response)
                 agent_response = convert_queue_response_to_send_message_output(
                     delayed_response, original_message, context.agent_instance_id
                 )
