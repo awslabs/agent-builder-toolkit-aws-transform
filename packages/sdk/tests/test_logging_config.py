@@ -32,6 +32,15 @@ def test_body_loggers_stay_at_info_in_debug_stage(monkeypatch):
     assert logging.getLogger("botocore.endpoint").getEffectiveLevel() >= logging.INFO
 
 
+def test_message_body_loggers_are_pinned():
+    assert {
+        "agent_builder_sdk.agent",
+        "agent_builder_sdk.fastapi_server",
+        "agent_builder_sdk.subagent_server",
+        "agent_builder_sdk.messages.a2a_message_helper",
+    } <= set(logging_config._BODY_LOGGERS)
+
+
 def test_body_loggers_never_louder_than_root(monkeypatch):
     monkeypatch.setenv("STAGE", "prod")
     monkeypatch.setenv("LOG_LEVEL", "ERROR")

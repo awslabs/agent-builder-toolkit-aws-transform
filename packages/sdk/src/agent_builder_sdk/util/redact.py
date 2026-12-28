@@ -26,7 +26,7 @@ _MIN_SECRET_LEN = 8
 # unless the caller passes its value to scrub().
 _SECRET_NAME = (
     r"[a-z0-9_]*?(?:client[_-]?secret|api[_-]?secret|api[_-]?key"
-    r"|secret[_-]?(?:access[_-]?)?key|session[_-]?token|password)"
+    r"|secret[_-]?(?:access[_-]?)?key|session[_-]?token|auth(?:orization|z)[_-]?token|password)"
 )
 
 # A line starts at a real newline, after a literal "\n" (the repr of a multi-line output), or
@@ -56,7 +56,8 @@ _CREDENTIAL_RE = re.compile(
     rf"|{_LINE_START}(?:export[ \t]+)?{_SECRET_NAME}=(?:{_quoted('env')}"
     rf"|(?:(?!\\n)[^\s$`\"'(]){{{_MIN_SECRET_LEN},}})"
     # INI (the AWS credentials file): aws_secret_access_key = value, one word that ends the line.
-    rf"|{_LINE_START}{_SECRET_NAME}[ \t]+=[ \t]+(?:(?!\\n)[^\s#;\"']){{{_MIN_SECRET_LEN},}}"
+    # Code such as form.get('password') or get_password() is kept.
+    rf"|{_LINE_START}{_SECRET_NAME}[ \t]+=[ \t]+(?![\w.]+(?:\(\)|[(\[]\\?[\"']))(?:(?!\\n)[^\s#;\"']){{{_MIN_SECRET_LEN},}}"
     rf"[ \t]*(?=$|\\n|[\"'])"
     # The repr of boto3 credentials: Credentials(access_key=..., secret_key='...', token='...').
     rf"|(?:(?<=\()|(?<=, ))(?:secret_key|token)={_quoted('repr')}"

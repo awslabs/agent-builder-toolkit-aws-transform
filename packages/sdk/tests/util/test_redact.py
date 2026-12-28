@@ -42,6 +42,10 @@ class TestScrub:
             f"[default]\naws_secret_access_key = {SECRET}\n",
             f"Credentials(access_key='{KEY_ID}', secret_key='{SECRET}', token='{SECRET}')",
             f'{{"SecretKey": "{SECRET}"}}',
+            f"AUTHORIZATION_TOKEN={SECRET}",
+            f"ATX_AUTHZ_TOKEN={SECRET}",
+            f"password = Pa({SECRET}",
+            f"password = $[{SECRET}",
         ],
     )
     def test_redacts_credential(self, text):
@@ -74,6 +78,9 @@ class TestScrub:
             "The password field was empty.",
             "    password = form.get('password')",
             "max_token=4096 token='abc'",
+            "password = form.get('password')",
+            'password = os.environ["DB_PASSWORD"]',
+            "password = get_password()",
         ],
     )
     def test_keeps_ordinary_text(self, text):
@@ -100,10 +107,11 @@ class TestEnvSecrets:
             "AWS_SECRET_ACCESS_KEY": SECRET,
             "AWS_SESSION_TOKEN": "token-value",
             "SERVICE_API_KEY": "api-key-value",
+            "AUTHORIZATION_TOKEN": "bearer-value",
             "AWS_REGION": "us-east-1",
             "HOME": "/home/user",
         }
-        assert env_secrets(environ) == {SECRET, "token-value", "api-key-value"}
+        assert env_secrets(environ) == {SECRET, "token-value", "api-key-value", "bearer-value"}
 
 
 class TestScrubTransferError:
