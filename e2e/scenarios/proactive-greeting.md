@@ -24,8 +24,7 @@ typed verbatim by the simulated builder. Placeholders in `{braces}` are filled b
     "lacks": [
       "Proactive greeting skipped",
       "Proactive greeting not sent",
-      "Proactive greeting failed",
-      "persist=False has no effect"
+      "Proactive greeting failed"
     ]
   }
 }

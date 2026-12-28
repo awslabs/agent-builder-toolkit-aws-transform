@@ -102,9 +102,9 @@ class QueueService:
             priority: Request priority
             persist: Whether the turn's messages are written to conversation history. False keeps
                 them out of history only: the request and its response are still written to the
-                queue's storage (files, with the default queue). It takes effect only with an
-                async orchestrator whose history is written by ConversationHookProvider; a sync
-                BaseOrchestrator ignores the flag and the request handler logs a warning.
+                queue's storage (files, with the default queue). It takes effect with an
+                orchestrator whose history is written by ConversationHookProvider. A custom sync
+                agent that runs the turn on its own thread must copy the caller's context to it.
 
         Returns:
             Request ID of the submitted request
