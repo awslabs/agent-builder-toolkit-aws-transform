@@ -19,9 +19,8 @@ def _default_a2a(container: dict[str, Any], path: str) -> list[str]:
 
     Mutates ``container`` in place when ``a2aSupported`` is absent or
     explicitly ``None`` (both treated as missing). Returns warning strings
-    (also logged at WARNING level) for the caller to surface. Non-bool
-    values other than ``None``/``False`` (e.g. ``0``, ``""``) are left
-    unchanged so the registry's own schema validation rejects them.
+    (also logged at WARNING level) for the caller to surface. Any other
+    value is passed through unchanged.
     """
     a2a = container.get("a2aSupported")
     if a2a is None:
@@ -53,9 +52,8 @@ def _ensure_orchestrator_a2a(metadata: dict[str, Any]) -> list[str]:
     When `jobOrchestrator` is true and `jobOrchestratorMetadata` is present,
     apply the missing→true / false→warn policy. Does NOT synthesize a
     missing `jobOrchestratorMetadata` block: that block also requires
-    `chatUILabel` and `chatAgentIdentifier`, and inventing those would
-    produce a registration the server rejects. Let the registry surface
-    that case via its own validation.
+    `chatUILabel` and `chatAgentIdentifier`, which only the caller knows.
+    Let the registry surface that case via its own validation.
     """
     job_meta = metadata.get("jobOrchestratorMetadata")
     if not metadata.get("jobOrchestrator") or not isinstance(job_meta, dict):

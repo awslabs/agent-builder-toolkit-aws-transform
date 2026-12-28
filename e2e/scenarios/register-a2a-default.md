@@ -23,8 +23,10 @@ filled by the runner (see `e2e/README.md`).
 
 Without the PR, `register_agent` sends the metadata as it gets it, and the call fails because the
 registry's service model requires `jobOrchestratorMetadata.a2aSupported`. The agent then does not
-exist in AWS Transform, so no job can use it and the chat check fails. The run does not cover an
-explicit `false`, which the tools keep and warn about.
+exist in AWS Transform, so no job can use it and the chat check fails. The chat check proves the
+`register_agent` default. The register step checks the `publish_agent_version` default: it stops
+when the tool gives no warning or the published card does not hold `true`. The run does not cover
+an explicit `false`, which the tools keep and warn about.
 
 ## 1. Install the toolkit from the pull request
 
@@ -140,8 +142,10 @@ _register_with_atx build the requests:
     allowChatWhenJobTerminated = False (the registry requires it and the toolkit doesn't send it),
     then call the toolkit's agent.publish_agent_version(name=name, version=version,
     configuration=configuration).
-  Both tool functions return JSON text. Each method prints that text and, if it holds "error",
-  raises RuntimeError with it.
+  Both tool functions return JSON text. Each method prints that text. If its "_warnings" has no
+  line about a2aSupported, the method raises RuntimeError("no a2aSupported warning"). If it has an
+  "error" key, the method raises the real client's exceptions.ConflictException when the error is a
+  ConflictException (so a second run of the script can continue), and RuntimeError otherwise.
 - Call _pipeline._register_with_atx with agent_name, agent_version="1.0.0", runtime_arn,
   access_role_arn (the AWSTransformAgentInvokeRole ARN in this account), registry_endpoint=None,
   owner_contact_info (the owner contact above), job_orchestrator=True and
@@ -152,7 +156,8 @@ _register_with_atx build the requests:
 Then, read-only, in the same script: with registry_client from
 agent_builder_mcp.tools.registry._client, poll get_agent_version for up to 2 minutes until
 version 1.0.0 is ACTIVE, and show its status and
-configuration.agentCard.capabilities.a2aSupported. Do not deregister or delete anything.
+configuration.agentCard.capabilities.a2aSupported. If that value isn't true, stop and tell me that
+the check failed. Do not deregister or delete anything.
 ```
 
 Expected: each tool's JSON text holds `_warnings` with one line that says `a2aSupported` was
