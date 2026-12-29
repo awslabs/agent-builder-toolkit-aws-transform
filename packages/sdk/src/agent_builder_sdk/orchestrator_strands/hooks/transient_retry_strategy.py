@@ -100,7 +100,9 @@ class TransientRetryStrategy(ModelRetryStrategy):
     - output of the failed call already reached a streaming client, or
     - the wait plus a call as long as the failed one would not end 5 s before the turn's
       deadline (``StreamState.turn_deadline`` on a streamed turn, ``turn_deadline`` on a queued
-      user turn). A turn without a deadline is bounded by the attempt budget only.
+      user turn). This is an estimate: a retry that takes longer than the failed call, such as
+      one that hangs after a quick 503, can end after a queued turn's deadline. A turn without a
+      deadline is bounded by the attempt budget only.
 
     One model call can be several HTTP requests: botocore itself retries a request that fails
     before the response starts (a timeout, a dropped connection, HTTP 500, 502, 503 or 504). Its
