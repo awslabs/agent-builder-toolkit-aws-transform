@@ -94,9 +94,11 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls, as one script with /kiro/.venv/bin/python: create the
-AgentRuntimeServer the way the entrypoint does, but serve its app with uvicorn.Server on
-127.0.0.1 port 8080 as an asyncio task. When the server has started, await
+Then run a local check with no AWS calls, as one script with /kiro/.venv/bin/python. The script
+first patches botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. It
+needs no AWS credentials: set none, not even dummy ones. It writes only in the agent folder or
+/tmp. Create the AgentRuntimeServer the way the entrypoint does, but serve its app with
+uvicorn.Server on 127.0.0.1 port 8080 as an asyncio task. When the server has started, await
 server._create_agent(None) in the same event loop (this is how the server builds the agent on its
 first request), then stop the server. Show me the model's tool list (it must hold
 build_ping_report), the line that build_ping_report returns, and that agent_factory is not a
