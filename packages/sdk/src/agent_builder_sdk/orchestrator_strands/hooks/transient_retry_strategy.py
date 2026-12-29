@@ -39,6 +39,11 @@ RESUME_NOTE = (
     "The model didn't answer, so I stopped here. Nothing was lost: reply \"Continue\" and I'll "
     "pick up from this step."
 )
+# For a turn whose failed model call already streamed part of its output to the client.
+PARTIAL_RESUME_NOTE = (
+    "The model stopped before it finished, so I stopped here. Reply \"Continue\" and I'll pick up "
+    "from this step."
+)
 RESUME_SUGGESTION = "Continue"
 
 # Time a retry leaves free before the turn's deadline, for the reply to reach the user.
@@ -97,10 +102,19 @@ class TransientRetryStrategy(ModelRetryStrategy):
       deadline (``StreamState.turn_deadline`` on a streamed turn, ``turn_deadline`` on a queued
       user turn). A turn without a deadline is bounded by the attempt budget only.
 
+    One model call can be several HTTP requests: botocore itself retries a request that fails
+    before the response starts (a timeout, a dropped connection, HTTP 500, 502, 503 or 504). Its
+    default is 3 attempts since botocore 1.44 and 5 before, so three model calls send at most 9
+    (or 15) requests. A turn without a deadline can wait ``read_timeout`` for each of them: 18
+    (or 30) minutes at 120 seconds. To leave the retries to this strategy, give the model
+    ``boto_client_config=Config(retries={"total_max_attempts": 1})``. botocore does not retry a
+    failure while the response stream is read.
+
     Other failures, such as validation, access or context-window errors, are not retried. When a
     throttled or transient failure ends a user turn, the strategy fills the turn's
-    ``TurnErrorNote`` with ``RESUME_NOTE`` and a ``RESUME_SUGGESTION`` chip, which the code that
-    delivers the turn's reply shows in place of the error. The exception still propagates.
+    ``TurnErrorNote`` with ``RESUME_NOTE`` (``PARTIAL_RESUME_NOTE`` when output of the failed call
+    reached a streaming client) and a ``RESUME_SUGGESTION`` chip, which the code that delivers the
+    turn's reply shows in place of the error. The exception still propagates.
 
     The retry state is per turn, so each agent needs its own instance.
     """
@@ -223,6 +237,7 @@ class TransientRetryStrategy(ModelRetryStrategy):
         if note is None:
             logger.warning("No reply is delivered for this turn; no resume note")
             return
-        note.text = RESUME_NOTE
+        streamed = stream_state is not None and stream_state.content_streamed
+        note.text = PARTIAL_RESUME_NOTE if streamed else RESUME_NOTE
         note.suggestions = [RESUME_SUGGESTION]
         note.exception = exception

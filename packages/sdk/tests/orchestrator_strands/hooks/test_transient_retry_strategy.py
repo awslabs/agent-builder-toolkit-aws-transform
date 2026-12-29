@@ -52,6 +52,7 @@ from agent_builder_sdk.orchestrator_strands.hooks.blank_reply_hook_provider impo
     BlankReplyHookProvider,
 )
 from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import (
+    PARTIAL_RESUME_NOTE,
     RESUME_NOTE,
     RESUME_SUGGESTION,
     TransientRetryStrategy,
@@ -477,7 +478,7 @@ async def test_streamed_turn_is_not_retried_once_its_output_reached_the_client()
         )
 
     assert orchestrator.model.stream.call_count == 1
-    assert state.error_note.text == RESUME_NOTE
+    assert state.error_note.text == PARTIAL_RESUME_NOTE
 
 
 async def test_streamed_turn_is_retried_while_nothing_reached_the_client() -> None:

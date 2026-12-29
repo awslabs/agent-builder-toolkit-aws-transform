@@ -611,7 +611,7 @@ async def test_stream_message_async_failure_after_output_ends_the_turn_with_the_
     from urllib3.exceptions import ProtocolError
 
     from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import (
-        RESUME_NOTE,
+        PARTIAL_RESUME_NOTE,
         RESUME_SUGGESTION,
     )
     from agent_builder_sdk.utils import A2A_CHAT_SUGGESTIONS_EXT
@@ -628,9 +628,9 @@ async def test_stream_message_async_failure_after_output_ends_the_turn_with_the_
     assert orchestrator.model.stream.call_count == 1
     assert _text_deltas(frames) == ["PARTIAL-"]
     failed = _failed_frames(frames)
-    assert _run_error(failed[-1]) == {"type": "RUN_ERROR", "message": RESUME_NOTE}
+    assert _run_error(failed[-1]) == {"type": "RUN_ERROR", "message": PARTIAL_RESUME_NOTE}
     assert [(m.messageId, m.parts[0]["text"]) for m in stored] == [
-        (failed[-1]["taskId"], RESUME_NOTE)
+        (failed[-1]["taskId"], PARTIAL_RESUME_NOTE)
     ]
     assert stored[0].metadata[A2A_CHAT_SUGGESTIONS_EXT] == [RESUME_SUGGESTION]
 
