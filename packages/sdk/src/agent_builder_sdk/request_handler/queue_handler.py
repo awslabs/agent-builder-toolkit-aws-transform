@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from strands.agent import AgentResult
 from structlog.contextvars import bound_contextvars
 
+from ..constants import GUARDRAIL_STOP_REASONS
 from ..custom_types.orchestrator_agent_types import (
     A2AContext,
     ConversationContext,
@@ -25,6 +26,7 @@ from ..interfaces import AnyBaseAgent
 from ..message_queue import QueueRequest, QueueResponse, RequestQueue, RequestStatus, ResponseStore
 from ..orchestrator_strands.conversation.repository import conversation_persist
 from ..ui_chat.a2ui import add_missing_surfaces
+from ..ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from ..util.suggestions_manager import get_and_consume_suggestions, turn_scope
 from ..utils import (
     A2A_CHAT_SUGGESTIONS_EXT,
@@ -299,6 +301,9 @@ class QueueRequestHandler(RequestHandler):
                             logger.info("Agent result text is empty")
                         else:
                             logger.debug("Agent result text: %s", extracted_text)
+
+                        if getattr(result, "stop_reason", None) not in GUARDRAIL_STOP_REASONS:
+                            extracted_text = _reply_with_artifact_deeplinks(extracted_text, agent)
 
                         await self.store_response(add_missing_surfaces(extracted_text, result))
 
