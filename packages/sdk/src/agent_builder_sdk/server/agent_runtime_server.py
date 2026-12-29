@@ -1006,11 +1006,14 @@ class AgentRuntimeServer(BaseServer):
                 )
                 return self._stop_result
 
-            processor = (self.notification_processors or {}).get(
-                NotificationType.ORCH_AGENT_STOP_EVENT
-            )
-            if isinstance(processor, OrchAgentStopProcessor):
-                await processor.run_on_stop()
+            try:
+                processor = self.notification_handler.get_processor(
+                    NotificationType.ORCH_AGENT_STOP_EVENT
+                )
+                if isinstance(processor, OrchAgentStopProcessor):
+                    await processor.run_on_stop()
+            except Exception:
+                logger.exception("Agent stop callback failed")
 
             @retry(
                 stop=stop_after_attempt(3),

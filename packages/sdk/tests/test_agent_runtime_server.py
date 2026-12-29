@@ -1643,6 +1643,59 @@ class TestAgentRuntimeServer:
 
         assert order == ["on_stop"] + ["shutdown"] * len(calls)
 
+    @pytest.mark.parametrize("path", ["rpc", "event"])
+    @pytest.mark.parametrize("case", ["on_handler", "no_super", "no_super_on_stop", "raises"])
+    async def test_stop_works_with_any_registered_processor(
+        self, mock_agent_factory, tmp_path, case, path
+    ):
+        """A stop runs on_stop of the registered processor, and no processor stops the shutdown."""
+        on_stop = mock.AsyncMock()
+
+        class NoSuper(OrchAgentStopProcessor):
+            def __init__(self):
+                if case == "no_super_on_stop":
+                    self.on_stop = on_stop
+
+        class Raises(OrchAgentStopProcessor):
+            async def run_on_stop(self):
+                raise RuntimeError("boom")
+
+        if case == "on_handler":
+            processor = OrchAgentStopProcessor(on_stop=on_stop)
+        else:
+            processor = Raises() if case == "raises" else NoSuper()
+        processors = {NotificationType.ORCH_AGENT_STOP_EVENT: processor}
+        server = AgentRuntimeServer(
+            agent_factory=mock_agent_factory,
+            storage_dir=str(tmp_path),
+            notification_processors=None if case == "on_handler" else processors,
+        )
+        if case == "on_handler":
+            server.notification_handler.register_processor(*processors.popitem())
+        shutdown = mock.Mock(return_value=True)
+        fakes = {
+            "get_subagent_instances": lambda _: [],
+            "shutdown_base_orchestrator_agent_instance": shutdown,
+        }
+        detail = {
+            "workspaceId": "ws",
+            "jobId": "job",
+            "orchAgentInstanceId": "test-agent",
+            "newStatus": "STOPPING",
+        }
+        with patch.multiple("agent_builder_sdk.server.agent_runtime_server", **fakes), patch.multiple(
+            "agent_builder_sdk.notification.processors", **fakes
+        ):
+            if path == "rpc":
+                await server.handle_stop({"agentInstanceId": "test-agent"})
+            else:
+                await server.handle_mde_notification(
+                    {"type": "OrchAgentStopEvent", "detail": json.dumps(detail)}
+                )
+
+        shutdown.assert_called_once()
+        assert on_stop.await_count == (1 if case in ("on_handler", "no_super_on_stop") else 0)
+
     async def test_jsonrpc_stop_goes_on_when_on_stop_hangs(self, mock_agent_factory, tmp_path):
         """A callback that never returns does not keep atx_agent/stop from stopping the agent."""
         processor = OrchAgentStopProcessor(on_stop=asyncio.Event().wait, timeout=0.01)

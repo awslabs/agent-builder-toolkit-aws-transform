@@ -137,12 +137,19 @@ class OrchAgentStopProcessor:
     Args:
         on_stop: Optional async callback that runs before the shutdown, to release resources
             the agent holds. It runs once, for the stop event or the JSON-RPC ``atx_agent/stop``
-            method, whichever comes first. Turns may still be running when it is called. An error
-            or a timeout in it is logged and the shutdown goes on. A sync function is not
-            supported: it runs, but is logged as failed. Do not block the event loop in it: the
-            time limit cannot stop a blocking call.
+            method, whichever comes first. Turns may still be running when it is called. On
+            ``atx_agent/stop`` the server has already stopped its queue, checkpoint service, auth
+            token refresher and own shared MCP client, so do not use them in it. An error or a
+            timeout in it is logged and the shutdown goes on. A sync function is not supported. It
+            runs, but is logged as failed. Do not block the event loop in it, because the time
+            limit cannot stop a blocking call.
         timeout: Time limit in seconds for ``on_stop``.
     """
+
+    # Class defaults, so a subclass that does not call super().__init__() still stops.
+    on_stop: Callable[[], Awaitable[None]] | None = None
+    timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS
+    _on_stop_task: asyncio.Future[bool] | None = None
 
     def __init__(
         self,
@@ -151,16 +158,16 @@ class OrchAgentStopProcessor:
     ):
         self.on_stop = on_stop
         self.timeout = timeout
-        self._on_stop_lock = asyncio.Lock()
-        self._on_stop_ran = False
 
     async def run_on_stop(self) -> None:
         """Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done."""
-        async with self._on_stop_lock:
-            if self.on_stop is None or self._on_stop_ran:
-                return
-            self._on_stop_ran = True
-            await _run_callback("Agent stop", self.on_stop, self.timeout)
+        if self.on_stop is None:
+            return
+        if self._on_stop_task is None:
+            self._on_stop_task = asyncio.ensure_future(
+                _run_callback("Agent stop", self.on_stop, self.timeout)
+            )
+        await asyncio.shield(self._on_stop_task)
 
     async def process(self, notification: Notification) -> dict[str, str]:
         logger.info("Processing agent stop event notification")
@@ -170,7 +177,10 @@ class OrchAgentStopProcessor:
             logger.warning("Invalid detail type for agent stop notification")
             return {"message": "Invalid agent stop notification detail"}
 
-        await self.run_on_stop()
+        try:
+            await self.run_on_stop()
+        except Exception:
+            logger.exception("Agent stop callback failed")
 
         agent_instance_id = detail.orch_agent_instance_id
         subagents = get_subagent_instances(agent_instance_id)
@@ -194,13 +204,14 @@ class JobStatusProcessor:
     Handles NotificationType.JOB_STATUS_CHANGE events. When the job reaches a terminal status
     (COMPLETED, FAILED or STOPPED), runs ``on_job_end`` with that status. The platform can end a
     job without an agent stop event, so put cleanup in both callbacks. It may run more than once
-    (from both callbacks, or from a repeated notification), so make it idempotent.
+    (from both callbacks, or from a repeated notification), so make it idempotent. A repeated
+    notification can start ``on_job_end`` while an earlier run still goes on.
 
     Args:
         on_job_end: Optional async callback that gets the terminal job status. Turns may still be
             running when it is called. An error or a timeout in it is logged, not raised. A sync
-            function is not supported: it runs, but is logged as failed. Do not block the event
-            loop in it: the time limit cannot stop a blocking call.
+            function is not supported. It runs, but is logged as failed. Do not block the event
+            loop in it, because the time limit cannot stop a blocking call.
         timeout: Time limit in seconds for ``on_job_end``.
     """
 
