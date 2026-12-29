@@ -45,6 +45,7 @@ from agent_builder_sdk.custom_types.common_types import A2AMessage
 from agent_builder_sdk.env_var import get_agent_context_from_env
 from agent_builder_sdk.streaming.config import StreamingConfig
 from agent_builder_sdk.ui_chat.a2ui import forget_surfaces_in, take_surfaces
+from agent_builder_sdk.ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from agent_builder_sdk.util.suggestions_manager import get_and_consume_suggestions
 from agent_builder_sdk.utils import (
     A2A_CHAT_SUGGESTIONS_EXT,
@@ -222,6 +223,7 @@ class StreamingResponsePersistHook(HookProvider):
             # _on_after_model_call, so chips render live and on reload (parity with the buffered
             # path, which attaches suggestions on every final response).
             force_stop_message_id = stream_state.ensure_force_stop_message_id()
+            force_stop_text = _reply_with_artifact_deeplinks(force_stop_text, event.agent)
             suggestions = get_and_consume_suggestions()
             # The adapter streams reply_tail in the answer's message, so the live and stored copies match.
             stream_state.reply_tail = _reply_tail(force_stop_text, state, getattr(result, "stop_reason", None))
@@ -318,6 +320,8 @@ class StreamingResponsePersistHook(HookProvider):
             # final_message_id, the id of the text block the adapter streamed in this call. A
             # tool-only step (no narration) has no text and persists nothing here.
             text = _extract_assistant_text(message)
+            if text and not is_partial and not is_guardrail:
+                text = _reply_with_artifact_deeplinks(text, event.agent)
             text_id = getattr(stream_state, "final_message_id", None) or str(uuid.uuid4())
             if stream_state is not None:
                 tail = _reply_tail(text, invocation_state.get("request_state"), stop_reason, is_partial)

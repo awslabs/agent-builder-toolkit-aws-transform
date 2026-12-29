@@ -11,6 +11,8 @@ from agent_builder_sdk.agentic_framework.client_factory import (
     get_streaming_agentic_api_client,
 )
 
+STAGE = "test-stage"
+
 
 @mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
 def test_create_agentic_api_client_with_endpoint_url(mock_boto_client):
@@ -74,17 +76,17 @@ def test_create_agentic_api_client_with_stage_region(mock_boto_client):
     mock_client = mock.Mock()
     mock_boto_client.return_value = mock_client
 
-    result = create_agentic_api_client(stage="alpha-intg", region="us-west-2")
+    result = create_agentic_api_client(stage=STAGE, region="us-west-2")
 
     assert result == mock_client
     mock_boto_client.assert_called_once()
     call_args = mock_boto_client.call_args
     assert (
-        call_args[1]["endpoint_url"] == "https://pdx.alpha-intg.agenticapi.elastic-gumby.ai.aws.dev"
+        call_args[1]["endpoint_url"] == f"https://pdx.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
     )
 
 
-@mock.patch.dict("os.environ", {"STAGE": "gamma", "AWS_REGION": "us-east-1"}, clear=True)
+@mock.patch.dict("os.environ", {"STAGE": STAGE, "AWS_REGION": "us-east-1"}, clear=True)
 @mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
 def test_create_agentic_api_client_from_env(mock_boto_client):
     """Test client creation using environment variables."""
@@ -96,7 +98,7 @@ def test_create_agentic_api_client_from_env(mock_boto_client):
     assert result == mock_client
     mock_boto_client.assert_called_once()
     call_args = mock_boto_client.call_args
-    assert call_args[1]["endpoint_url"] == "https://iad.gamma.agenticapi.elastic-gumby.ai.aws.dev"
+    assert call_args[1]["endpoint_url"] == f"https://iad.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
 
 
 @mock.patch.dict("os.environ", {"QT_AGENTIC_API_ENDPOINT": "https://env-endpoint.com"})
@@ -186,13 +188,13 @@ def test_create_streaming_agentic_api_client_with_stage_region(mock_boto_client)
     mock_client = mock.Mock()
     mock_boto_client.return_value = mock_client
 
-    result = create_streaming_agentic_api_client(stage="alpha-intg", region="us-west-2")
+    result = create_streaming_agentic_api_client(stage=STAGE, region="us-west-2")
 
     assert result == mock_client
     call_args = mock_boto_client.call_args
     assert call_args[1]["service_name"] == "transformagentsstreamingservice"
     assert (
-        call_args[1]["endpoint_url"] == "https://pdx.alpha-intg.agenticapi.elastic-gumby.ai.aws.dev"
+        call_args[1]["endpoint_url"] == f"https://pdx.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
     )
 
 

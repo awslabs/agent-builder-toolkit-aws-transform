@@ -22,6 +22,7 @@ from structlog.contextvars import bound_contextvars
 from ..constants import (
     DEFAULT_SEND_MESSAGE_DELAYED_TIMEOUT_SECONDS,
     DEFAULT_SEND_MESSAGE_TIMEOUT_SECONDS,
+    GUARDRAIL_STOP_REASONS,
 )
 from ..custom_types.orchestrator_agent_types import (
     A2AContext,
@@ -38,6 +39,7 @@ from ..orchestrator_strands.conversation.repository import (
     turn_error_note,
 )
 from ..ui_chat.a2ui import add_missing_surfaces
+from ..ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from ..util.suggestions_manager import (
     clear_suggestions,
     get_and_consume_suggestions,
@@ -359,6 +361,9 @@ class QueueRequestHandler(RequestHandler):
                             logger.info("Agent result text is empty")
                         else:
                             logger.debug("Agent result text: %s", extracted_text)
+
+                        if getattr(result, "stop_reason", None) not in GUARDRAIL_STOP_REASONS:
+                            extracted_text = _reply_with_artifact_deeplinks(extracted_text, agent)
 
                         await self.store_response(add_missing_surfaces(extracted_text, result))
 
