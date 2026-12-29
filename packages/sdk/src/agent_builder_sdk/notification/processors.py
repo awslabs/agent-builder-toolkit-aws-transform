@@ -23,8 +23,10 @@ resources the agent holds (sandboxes, sessions, temporary files). Register them 
 server's `notification_processors` option.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 from agent_builder_sdk.agentic_framework.agent_lifecycle import (
     get_subagent_instances,
@@ -48,6 +50,29 @@ logger = logging.getLogger(__name__)
 
 # Job statuses after which the job does no more work.
 TERMINAL_JOB_STATUSES = frozenset({"COMPLETED", "FAILED", "STOPPED"})
+
+# Time limit for on_stop and on_job_end. The platform waits for the reply to a stop or notification
+# request and sends it again if none comes. 10s is enough for a few cleanup API calls and leaves
+# time to stop the agents before the platform gives up.
+DEFAULT_CALLBACK_TIMEOUT_SECONDS = 10.0
+
+
+async def _run_callback(name: str, callback: Callable[[], Awaitable[None]], timeout: float) -> bool:
+    """Run a cleanup callback. Log an error or a timeout, and return whether it succeeded."""
+    try:
+        task = asyncio.ensure_future(callback())
+        # Not asyncio.wait_for: it waits for the cancelled callback, which can hang in its cleanup.
+        done, _ = await asyncio.wait({task}, timeout=timeout)
+        if not done:
+            task.cancel()
+            raise TimeoutError(f"no result after {timeout}s")
+        if task.cancelled():
+            raise RuntimeError("the callback was cancelled")
+        task.result()
+        return True
+    except Exception:
+        logger.exception(f"{name} callback failed")
+        return False
 
 
 class HitlTaskProcessor:
@@ -111,11 +136,31 @@ class OrchAgentStopProcessor:
 
     Args:
         on_stop: Optional async callback that runs before the shutdown, to release resources
-            the agent holds. An error in it is logged and the shutdown goes on.
+            the agent holds. It runs once, for the stop event or the JSON-RPC ``atx_agent/stop``
+            method, whichever comes first. Turns may still be running when it is called. An error
+            or a timeout in it is logged and the shutdown goes on. A sync function is not
+            supported: it runs, but is logged as failed. Do not block the event loop in it: the
+            time limit cannot stop a blocking call.
+        timeout: Time limit in seconds for ``on_stop``.
     """
 
-    def __init__(self, on_stop: Callable[[], Awaitable[None]] | None = None):
+    def __init__(
+        self,
+        on_stop: Callable[[], Awaitable[None]] | None = None,
+        timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS,
+    ):
         self.on_stop = on_stop
+        self.timeout = timeout
+        self._on_stop_lock = asyncio.Lock()
+        self._on_stop_ran = False
+
+    async def run_on_stop(self) -> None:
+        """Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done."""
+        async with self._on_stop_lock:
+            if self.on_stop is None or self._on_stop_ran:
+                return
+            self._on_stop_ran = True
+            await _run_callback("Agent stop", self.on_stop, self.timeout)
 
     async def process(self, notification: Notification) -> dict[str, str]:
         logger.info("Processing agent stop event notification")
@@ -125,11 +170,7 @@ class OrchAgentStopProcessor:
             logger.warning("Invalid detail type for agent stop notification")
             return {"message": "Invalid agent stop notification detail"}
 
-        if self.on_stop is not None:
-            try:
-                await self.on_stop()
-            except Exception:
-                logger.exception("Agent stop callback failed; stopping the agent anyway")
+        await self.run_on_stop()
 
         agent_instance_id = detail.orch_agent_instance_id
         subagents = get_subagent_instances(agent_instance_id)
@@ -152,15 +193,24 @@ class JobStatusProcessor:
 
     Handles NotificationType.JOB_STATUS_CHANGE events. When the job reaches a terminal status
     (COMPLETED, FAILED or STOPPED), runs ``on_job_end`` with that status. The platform can end a
-    job without an agent stop event, so put cleanup in both callbacks; it may run twice.
+    job without an agent stop event, so put cleanup in both callbacks. It may run more than once
+    (from both callbacks, or from a repeated notification), so make it idempotent.
 
     Args:
-        on_job_end: Optional async callback that gets the terminal job status. An error in it is
-            logged, not raised.
+        on_job_end: Optional async callback that gets the terminal job status. Turns may still be
+            running when it is called. An error or a timeout in it is logged, not raised. A sync
+            function is not supported: it runs, but is logged as failed. Do not block the event
+            loop in it: the time limit cannot stop a blocking call.
+        timeout: Time limit in seconds for ``on_job_end``.
     """
 
-    def __init__(self, on_job_end: Callable[[str], Awaitable[None]] | None = None):
+    def __init__(
+        self,
+        on_job_end: Callable[[str], Awaitable[None]] | None = None,
+        timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS,
+    ):
         self.on_job_end = on_job_end
+        self.timeout = timeout
 
     async def process(self, notification: Notification) -> dict[str, str]:
         detail = notification.detail
@@ -173,10 +223,8 @@ class JobStatusProcessor:
             return {"message": "No processing needed"}
 
         if self.on_job_end is not None:
-            try:
-                await self.on_job_end(detail.new_status)
-            except Exception:
-                logger.exception("Job end callback failed")
+            on_job_end = partial(self.on_job_end, detail.new_status)
+            if not await _run_callback("Job end", on_job_end, self.timeout):
                 return {"message": f"Job {detail.new_status}: job end callback failed"}
 
         return {"message": f"Job {detail.new_status}: job end processed"}
