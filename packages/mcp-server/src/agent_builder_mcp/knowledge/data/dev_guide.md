@@ -142,8 +142,6 @@
     - [RefreshAuthToken](#refreshauthtoken)
     - [SendMessage](#sendmessage)
     - [CreateWorklog](#createworklog)
-    - [TestOperation](#testoperation)
-    - [PreProdTestOperation](#preprodtestoperation)
   - [AWS Transform Agent Registry External API Specification](#aws-transform-agent-registry-external-api-specification)
     - [Common Error Responses](#common-error-responses)
     - [Data Types and Constraints](#data-types-and-constraints)
@@ -1144,8 +1142,8 @@ Other New optional fields
   "metadata": {
     "type": "ORCHESTRATOR_AGENT",
     "description": "Deep",
-    "ownerName": "linchenk",
-    "ownerContactInfo": "linchenk+test@amazon.com",
+    "ownerName": "agent-owner",
+    "ownerContactInfo": "agent-owner@example.com",
     "ownerType": "DIRECT_AGENT",
     "customerConfigurationRequired": false,
     "jobOrchestrator": true,
@@ -1848,9 +1846,9 @@ Expected response
     "metadata": {
         "type": "ORCHESTRATOR_AGENT",
         "description": "Deep",
-        "ownerName": "linchenk",
+        "ownerName": "agent-owner",
         "ownerAccountId": "<Account-A>",
-        "ownerContactInfo": "linchenk+test@amazon.com",
+        "ownerContactInfo": "agent-owner@example.com",
         "ownerType": "DIRECT_AGENT",
         "customerConfigurationRequired": false,
         "customerConfiguredAgentDependencies": []
@@ -1875,11 +1873,11 @@ Expected response
                         "name": "Agent Provider",
                         "description": "Agent owner information.",
                         "params": {
-                            "name": "linchenk",
+                            "name": "agent-owner",
                             "accountId": "<Account-A>",
                             "ownerType": "DIRECT_AGENT",
                             "contactInfo": [
-                                { "type": "email", "value": "linchenk+test@amazon.com" }
+                                { "type": "email", "value": "agent-owner@example.com" }
                             ]
                         }
                     },
@@ -3191,6 +3189,8 @@ Response:
 - s3UrlExpiryTimestamp (Timestamp) - REQUIRED - URL expiration time
 ```
 
+The SDK's `ArtifactStore.download_artifact` streams the body to disk and fails a body over 5 GiB. The limit applies to every artifact, also one in a customer bucket. When the response declares a Content-Length over 5 GiB, the download fails before any of the body is read.
+
 ### CompleteArtifactUpload
 
 Purpose: Complete the artifact upload process
@@ -3507,32 +3507,6 @@ Request Parameters:
 ```
 
 Response: - worklogId (String) - REQUIRED - UUID of created worklog
-
-### TestOperation
-
-Purpose: Test operation for development/debugging
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testPayload (TestPayload) - Test data
-```
-
-Response: - result (TestResult) - REQUIRED - Test execution result
-
-### PreProdTestOperation
-
-Purpose: Pre-production test operation
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testConfig (PreProdTestConfig) - REQUIRED - Test configuration
-```
-
-Response: - testResults (PreProdTestResults) - REQUIRED - Test execution results
 
 ## AWS Transform Agent Registry External API Specification
 
@@ -4502,14 +4476,7 @@ Output schema
 
 # Reference
 
-- [🚧 WIP] AWS Transform Agent Developer Guide
-- [WIP][External][Confidential] AWS Transform Agent Developer Guide
-
 Agent Builder Base Agent SDK readme https://github.com/awslabs/agent-builder-toolkit-aws-transform/blob/main/packages/sdk/README.md
-
-AWS Transform integration with Genesis
-
-- Partner Engagement for Q Transform Platform
 
 | Roles | Used by | Purpose |
 | --- | --- | --- |
