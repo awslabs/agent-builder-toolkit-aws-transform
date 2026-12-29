@@ -211,5 +211,5 @@ running, so go ahead without asking again. Then poll GetAgent every few minutes 
 ResourceNotFoundException.
 ```
 
-Expected: `verify` says the agent is deregistered. The test account is reset after
-the run, so the runtime, image, build project and saved file are not deleted here.
+Expected: `verify` says the agent is deregistered. The runner deletes the runtime,
+image, build project and source after the run. The small owner.json file stays in the bucket.
