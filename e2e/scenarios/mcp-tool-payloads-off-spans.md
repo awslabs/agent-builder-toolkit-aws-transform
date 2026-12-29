@@ -35,6 +35,13 @@ prompt holds a `has` string. `320000` comes only from the MCP tool, so the model
 show that ADOT traced the MCP tool call, and `lacks` holds the two span attributes with the tool
 arguments and the tool result, which ADOT writes when the option is not in place.
 
+ADOT is installed in the agent image only, not in /kiro/.venv. So the local check of step 2 proves
+that the agent does not start when the option is off, or is on but cannot be put in place, that the
+MCP tool works, and that the span line would name the two attributes if a span had them. Only the
+deployed agent proves that the option works on spans that ADOT makes: the `logs` check. That ADOT
+writes both attributes when the option is off is covered by the SDK's unit tests, not by this
+scenario.
+
 ## 1. Install the toolkit from the pull request
 
 Open Kiro, select Claude Opus 5.5, install the AWS Transform Agent Toolkit power, and click
@@ -46,7 +53,7 @@ Continue the onboarding. I'm testing a pre-release of this toolkit: pull request
 (finch/docker) isn't needed.
 - Install the toolkit packages from that commit, not from PyPI, into /kiro/.venv (run from
   /kiro; create nothing else). Use this command as is, then add pytest==9.2.0 and
-  aws-opentelemetry-distro==0.24.0:
+  nothing else:
   /kiro/.venv/bin/pip install {pip}
   Show me the output of: /kiro/.venv/bin/pip list | grep agent-builder
 - Register the botocore service models from the SDK you installed.
@@ -88,13 +95,15 @@ Fixed choices:
 - The entrypoint does this, in this order, before it builds the agent:
   1. Call the SDK's configure_logging().
   2. Call the SDK's strip_tool_payloads() (agent_builder_sdk.observability.tool_payloads). If it
-     returns False, log an error and exit with status 1.
+     returns False, log an error and exit with status 1. Do not catch an exception that it
+     raises: the agent must not start then.
   3. Take the global OpenTelemetry tracer provider. If it is not an SDK TracerProvider, create
      one and set it as the global provider. Add a span processor to it that, for each ended span
      whose mcp.method.name attribute is tools/call, logs one INFO line with the span name and the
      sorted names of all the span's attributes. Names only, never attribute values.
   4. Instrument MCP with ADOT's McpInstrumentor
-     (amazon.opentelemetry.distro.instrumentation.mcp) and that tracer provider.
+     (amazon.opentelemetry.distro.instrumentation.mcp) and that tracer provider. Import it
+     here, not at the top of the file: only the image has ADOT.
   Then it runs AgentRuntimeServer with delayed_timeout=3600.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
   packages from the commit under test instead of PyPI, with exactly this command (archive URLs,
@@ -102,22 +111,29 @@ Fixed choices:
   pip install {pip_runtime}
   then installs aws-opentelemetry-distro==0.24.0, and sets ENV ATX_OTEL_STRIP_TOOL_PAYLOADS=true.
 
-Then run a local check with no AWS calls, in two new processes of /kiro/.venv/bin/python. Each
-one first patches botocore.endpoint.Endpoint.make_request to raise, so that no request can leave,
-then runs the entrypoint's steps 1 to 4 and calls migration_cost for ledger-svc once through the
-MCP client directly, not through the model. This needs no AWS credentials: set none, not even
-dummy ones. The first runs with
-ATX_OTEL_STRIP_TOOL_PAYLOADS=true: show me what strip_tool_payloads returned, the tool result and
-the span line. The second runs without that variable and skips the exit of step 2: show me its
-span line. Do not build or deploy yet.
+Then run a local check with no AWS calls, in three new processes of /kiro/.venv/bin/python. That
+venv has no ADOT: install nothing in it, and do not write a stand-in for ADOT. Each process first
+patches botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. This needs
+no AWS credentials: set none, not even dummy ones.
+- Process 1 runs the entrypoint as the container does, with ATX_OTEL_STRIP_TOOL_PAYLOADS=true. It
+  must end at step 2 with the import error for ADOT. Show me the last line of the error and the
+  exit status.
+- Process 2 runs the entrypoint without that variable. It must end at step 2. Show me the error
+  that it logs and the exit status.
+- Process 3 does not run the entrypoint. It calls migration_cost for ledger-svc once through the
+  agent's MCP client directly, not through the model. Then it runs the entrypoint's steps 1 and 3
+  and, with a tracer of that provider, starts and ends one span named "local check" with the
+  attributes mcp.method.name = tools/call, gen_ai.tool.call.arguments = value-one and
+  gen_ai.tool.call.result = value-two. Show me the tool result and the span line.
+Do not build or deploy yet.
 ```
 
-Expected: with the variable, strip_tool_payloads returns `True`, the SDK logs
-`MCP tool arguments and results are left off spans`, the tool returns 320000, and the span line
-names `mcp tools/call migration_cost` with `gen_ai.tool.name` but with no
-`gen_ai.tool.call.arguments` and no `gen_ai.tool.call.result`. Without the variable,
-strip_tool_payloads returns `False` and the span line has both of those attributes. The rates and
-the inventory are only in cost_server.py, and the agent has no tool other than the MCP one.
+Expected: process 1 ends with `ModuleNotFoundError: No module named 'amazon'` and process 2 with
+the agent's own error, both with exit status 1 and before the server starts. In process 3 the tool
+returns 320000, and the span line names `local check` and all three attributes, but holds neither
+`value-one` nor `value-two`. The rates and the inventory are only in cost_server.py, the agent has
+no tool other than the MCP one, and the Dockerfile installs aws-opentelemetry-distro==0.24.0 and
+sets the variable.
 
 ## 3. Build the image and deploy it
 
@@ -199,7 +215,8 @@ Expected (`chat` check): the reply holds 320000. Only the MCP tool has the rates
 called it. Then the `logs` check: the agent's log has the SDK line
 `MCP tool arguments and results are left off spans` from its start, and a span line for
 `mcp tools/call migration_cost` that names `gen_ai.tool.name`; no line names
-`gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
+`gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`. This is the proof with the real ADOT
+instrumentation.
 
 ## 6. Clean up
 
