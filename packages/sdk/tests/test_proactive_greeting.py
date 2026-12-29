@@ -24,9 +24,10 @@ from strands.telemetry import EventLoopMetrics
 from strands.types.content import ContentBlock, Message, Messages
 from strands.types.streaming import StreamEvent
 
+from agent_builder_sdk.custom_types.common_types import A2AMessage
 from agent_builder_sdk.custom_types.orchestrator_agent_types import ProcessMessageRequest
 from agent_builder_sdk.custom_types.server_types import JsonRpcMethods
-from agent_builder_sdk.message_queue import RequestStatus
+from agent_builder_sdk.message_queue import QueueResponse, RequestStatus
 from agent_builder_sdk.orchestrator_strands.base_orchestrator import AsyncBaseOrchestrator
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
@@ -35,10 +36,16 @@ from agent_builder_sdk.orchestrator_strands.conversation.file_repository import 
 from agent_builder_sdk.orchestrator_strands.conversation.message_type import ConversationMessage
 from agent_builder_sdk.orchestrator_strands.hooks import ConversationHookProvider
 from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
+from agent_builder_sdk.util.suggestions_manager import add_suggestions, clear_suggestions
+from agent_builder_sdk.utils import (
+    A2A_CHAT_SUGGESTIONS_EXT,
+    convert_queue_response_to_send_message_output,
+)
 
 SERVER = "agent_builder_sdk.server.agent_runtime_server"
 PROMPT = "Greet the user in one short message."
 GREETING = "Hello! I migrate databases."
+GREETING_CHIPS = ["Migrate my database"]
 
 Turn = Callable[[ProcessMessageRequest], Awaitable[AgentResult]]
 
@@ -162,6 +169,27 @@ async def _user_turn(server: AgentRuntimeServer, message: str) -> None:
     request_id = await server.queue.submit_request(message=message, user_id="user-1")
     response = await server.queue.wait_for_response(request_id, timeout=5)
     assert response is not None and response.status == RequestStatus.COMPLETED
+
+
+@pytest.fixture
+def no_pending_suggestions() -> Iterator[None]:
+    clear_suggestions()
+    yield
+    clear_suggestions()
+
+
+def _reply_chips(response: Optional[QueueResponse]) -> Optional[list[str]]:
+    """The chips of the message/send reply that ``response`` becomes."""
+    message = A2AMessage(role="user", parts=[], messageId="m-1", kind="message")
+    result = convert_queue_response_to_send_message_output(response, message).result
+    assert isinstance(result, A2AMessage)
+    return (result.metadata or {}).get(A2A_CHAT_SUGGESTIONS_EXT)
+
+
+async def _greets_with_chips(request: ProcessMessageRequest) -> AgentResult:
+    if request.message == PROMPT:
+        await asyncio.to_thread(add_suggestions, GREETING_CHIPS)  # a sync tool runs on a thread
+    return _result(GREETING)
 
 
 async def test_first_boot_posts_one_greeting_and_stores_no_turn(
@@ -368,6 +396,80 @@ async def test_greeting_is_not_sent_when_a_restore_arrives_while_it_is_written(
     assert agent.messages == [PROMPT]
     send.assert_not_awaited()
     assert "Proactive greeting not sent: a restore was requested" in caplog.text
+
+
+@pytest.mark.usefixtures("no_pending_suggestions")
+async def test_greeting_carries_its_chips_and_the_next_reply_does_not(
+    tmp_path: Path, send: mock.AsyncMock
+) -> None:
+    async with _running_server(_AsyncAgent(_greets_with_chips), tmp_path) as server:
+        await _initialize(server)
+        request_id = await server.queue.submit_request(message="Hi", user_id="user-1")
+        reply = await server.queue.wait_for_response(request_id, timeout=5)
+
+    send.assert_awaited_once()
+    assert send.await_args.kwargs["suggestions"] == GREETING_CHIPS
+    assert _reply_chips(reply) is None
+
+
+@pytest.mark.usefixtures("no_pending_suggestions")
+@pytest.mark.parametrize("user_chips", [None, ["Start now"]])
+async def test_chips_of_a_dropped_greeting_do_not_reach_the_user_turn(
+    tmp_path: Path, send: mock.AsyncMock, user_chips: Optional[list[str]]
+) -> None:
+    """The user turn ends before the greeting task reads its own reply."""
+    request_ids: list[str] = []
+    agent = _AsyncAgent()
+    async with _running_server(agent, tmp_path) as server:
+        wait_for_response = server.queue.wait_for_response
+
+        async def turn(request: ProcessMessageRequest) -> AgentResult:
+            if request.message == PROMPT:
+                request_ids.append(await server.queue.submit_request("Hi", user_id="user-1"))
+            elif user_chips:
+                add_suggestions(user_chips)
+            return await _greets_with_chips(request)
+
+        async def slow_wait(request_id: str, timeout: float) -> Optional[QueueResponse]:
+            await _wait_until(lambda: bool(request_ids))
+            await wait_for_response(request_ids[0], timeout=5)
+            return await wait_for_response(request_id, timeout=timeout)
+
+        agent.turn = turn
+        with mock.patch.object(server.queue, "wait_for_response", slow_wait):
+            await _initialize(server)
+        reply = await wait_for_response(request_ids[0], timeout=5)
+
+    send.assert_not_awaited()
+    assert _reply_chips(reply) == user_chips
+
+
+@pytest.mark.usefixtures("no_pending_suggestions")
+@mock.patch(f"{SERVER}._GREETING_TIMEOUT_SECONDS", 0.05)
+async def test_chips_of_a_slow_greeting_do_not_reach_a_reply(
+    tmp_path: Path, send: mock.AsyncMock
+) -> None:
+    chips_set, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_turn(request: ProcessMessageRequest) -> AgentResult:
+        result = await _greets_with_chips(request)
+        chips_set.set()
+        if request.message == PROMPT:
+            await finish.wait()
+        return result
+
+    async with _running_server(_AsyncAgent(slow_turn), tmp_path) as server:
+        await _initialize(server)
+        await asyncio.wait_for(chips_set.wait(), timeout=5)
+        # The interim "working on it" reply to a user message that waits behind the greeting.
+        interim = _reply_chips(QueueResponse(request_id="user", message="Working on it."))
+        request_id = await server.queue.submit_request(message="Hi", user_id="user-1")
+        finish.set()
+        reply = await server.queue.wait_for_response(request_id, timeout=5)
+
+    send.assert_not_awaited()
+    assert interim is None
+    assert _reply_chips(reply) is None
 
 
 async def _fails(request: ProcessMessageRequest) -> AgentResult:

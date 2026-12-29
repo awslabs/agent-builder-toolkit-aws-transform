@@ -2185,6 +2185,7 @@ server = AgentRuntimeServer(
 
 - One greeting for each agent instance: the server sends it only when the agent status is INVOKED, no `atx_agent/restore` request was received and no checkpoint was restored. A restored agent sends no greeting, also when checkpointing is off or the checkpoint download fails. A container that starts later for the same agent instance (status RUNNING or IDLE) sends no greeting.
 - The greeting turn is not written to conversation history. Later turns do not see the prompt or the reply.
+- Suggestion chips that the greeting turn adds (`suggest_replies`, `add_suggestions`) are sent with the greeting. When the greeting is not sent, its chips are dropped.
 - The orchestrator must be async (`AsyncBaseOrchestrator`, or another agent with `process_message_async`). With a sync orchestrator the server logs a warning and sends no greeting.
 - The reply is not sent when another message or a restore request arrives before the reply is ready, when the turn fails or returns no text, or when the turn takes longer than 60 seconds. The agent log gives the reason.
 - A greeting that fails does not stop the agent.

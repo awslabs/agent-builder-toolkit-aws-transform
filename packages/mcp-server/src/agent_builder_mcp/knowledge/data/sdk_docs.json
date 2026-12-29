@@ -2909,7 +2909,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/message_queue/service.py",
     "module": "agent_builder_sdk.message_queue.service",
-    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n\nReturns:\n    Request ID of the submitted request",
+    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n        Suggestions that the turn adds are in the metadata of its response, not on the\n        next message/send reply.\n\nReturns:\n    Request ID of the submitted request",
     "signature": "async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True) -> str"
   },
   {
@@ -5052,9 +5052,9 @@
     "kind": "class",
     "file": "agent_builder_sdk/util/suggestions_manager.py",
     "module": "agent_builder_sdk.util.suggestions_manager",
-    "docstring": "Manages pending suggestions for the current message.\n\nStorage is a plain shared holder by default — the behavior used by the message/send path\n(served by the shared singleton agent), which the single worker queue serializes to one\nturn at a time. A plain object attribute (unlike a ContextVar) is visible both from the\nworker thread that runs the agent (via ``asyncio.to_thread``) and from the request task\nthat reads the result, so the suggestion set by a tool survives that boundary.\n\nFor concurrent streaming (N per-user agents' turns run inline on one event loop, with no\nqueue serialization) a turn may call ``begin_turn_scope()`` to bind a per-turn holder in a\nContextVar. When a scope is active, add/get/clear operate on that turn-local holder instead\nof the shared one, so concurrent turns can't clobber or double-consume each other's\nsuggestions (nor leak into a concurrent message/send turn). The message/send path never\nopens a scope, so it keeps using the shared holder — behavior unchanged.",
+    "docstring": "Manages pending suggestions for the current message.\n\nStorage is a plain shared holder by default — the behavior used by the message/send path\n(served by the shared singleton agent), which the single worker queue serializes to one\nturn at a time. A plain object attribute (unlike a ContextVar) is visible both from the\nworker thread that runs the agent (via ``asyncio.to_thread``) and from the request task\nthat reads the result, so the suggestion set by a tool survives that boundary.\n\nFor concurrent streaming (N per-user agents' turns run inline on one event loop, with no\nqueue serialization) a turn may call ``begin_turn_scope()`` to bind a per-turn holder in a\nContextVar. When a scope is active, add/get/clear operate on that turn-local holder instead\nof the shared one, so concurrent turns can't clobber or double-consume each other's\nsuggestions (nor leak into a concurrent message/send turn). The message/send path never\nopens a scope, so it keeps using the shared holder — behavior unchanged. A queued turn\nsubmitted with ``persist=False`` runs in ``turn_scope()``: no message/send reply is its own.",
     "signature": "SuggestionsManager() -> None",
-    "description": "Methods:\n  begin_turn_scope() -> None\n  add_suggestions(suggestions: list[str]) -> None\n  get_and_consume_suggestions() -> Optional[list[str]]\n  clear_suggestions() -> None"
+    "description": "Methods:\n  begin_turn_scope() -> None\n  turn_scope() -> Iterator[None]\n  add_suggestions(suggestions: list[str]) -> None\n  get_and_consume_suggestions() -> Optional[list[str]]\n  clear_suggestions() -> None"
   },
   {
     "name": "SuggestionsManager.add_suggestions",
@@ -5087,6 +5087,14 @@
     "module": "agent_builder_sdk.util.suggestions_manager",
     "docstring": "Get suggestions and mark them as consumed (one-time use).",
     "signature": "get_and_consume_suggestions() -> Optional[list[str]]"
+  },
+  {
+    "name": "SuggestionsManager.turn_scope",
+    "kind": "method",
+    "file": "agent_builder_sdk/util/suggestions_manager.py",
+    "module": "agent_builder_sdk.util.suggestions_manager",
+    "docstring": "``begin_turn_scope`` for a task that runs other turns afterwards: ends with the block.",
+    "signature": "turn_scope() -> Iterator[None]"
   },
   {
     "name": "add_suggestions",
@@ -5122,6 +5130,15 @@
     "module": "agent_builder_sdk.util.suggestions_manager",
     "docstring": "Get and consume pending suggestions.",
     "signature": "get_and_consume_suggestions() -> Optional[list[str]]",
+    "description": ""
+  },
+  {
+    "name": "turn_scope",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/suggestions_manager.py",
+    "module": "agent_builder_sdk.util.suggestions_manager",
+    "docstring": "Isolate the suggestions that are set and consumed inside the block.",
+    "signature": "turn_scope() -> Iterator[None]",
     "description": ""
   },
   {

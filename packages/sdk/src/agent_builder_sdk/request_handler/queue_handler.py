@@ -10,7 +10,8 @@ a queue and store responses for later retrieval.
 
 import asyncio
 import logging
-from typing import Any, Awaitable, Callable, Dict, Optional
+from contextlib import nullcontext
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from strands.agent import AgentResult
 from structlog.contextvars import bound_contextvars
@@ -24,7 +25,12 @@ from ..interfaces import AnyBaseAgent
 from ..message_queue import QueueRequest, QueueResponse, RequestQueue, RequestStatus, ResponseStore
 from ..orchestrator_strands.conversation.repository import conversation_persist
 from ..ui_chat.a2ui import add_missing_surfaces
-from ..utils import describe_agent_result, extract_text_from_strands_agent_response
+from ..util.suggestions_manager import get_and_consume_suggestions, turn_scope
+from ..utils import (
+    A2A_CHAT_SUGGESTIONS_EXT,
+    describe_agent_result,
+    extract_text_from_strands_agent_response,
+)
 from .context import RequestContext
 from .interface import RequestHandler
 
@@ -55,6 +61,8 @@ class QueueRequestHandler(RequestHandler):
         # Dequeued turns whose messages are stored. A turn submitted with persist=False is not
         # counted, so a value above zero means the conversation has started.
         self.persisted_turns_started = 0
+        # Suggestions of the current persist=False turn, for its stored response.
+        self._turn_suggestions: Optional[List[str]] = None
 
     async def receive_request(self) -> Optional[Dict[str, Any]]:
         """
@@ -127,6 +135,9 @@ class QueueRequestHandler(RequestHandler):
                 message=message,
                 status=RequestStatus.COMPLETED,
             )
+            if self._turn_suggestions:
+                response.metadata[A2A_CHAT_SUGGESTIONS_EXT] = self._turn_suggestions
+                response.extensions.append(A2A_CHAT_SUGGESTIONS_EXT)
 
             # Store response
             success = await self.response_store.store_response(response)
@@ -249,12 +260,19 @@ class QueueRequestHandler(RequestHandler):
                         # Set on this task: process_message_async runs on it, asyncio.to_thread
                         # copies its context, and a sync BaseOrchestrator copies it again to the
                         # thread it runs the turn on.
-                        persist_token = conversation_persist.set(message_data.get("persist", True))
+                        persist = message_data.get("persist", True)
+                        persist_token = conversation_persist.set(persist)
                         try:
-                            if hasattr(agent, "process_message_async"):
-                                result = await agent.process_message_async(request)
-                            else:
-                                result = await asyncio.to_thread(agent.process_message, request)
+                            # Any message/send reply built meanwhile takes the shared suggestions,
+                            # so a turn that is not a user's keeps its own out of them.
+                            with nullcontext() if persist else turn_scope():
+                                if hasattr(agent, "process_message_async"):
+                                    result = await agent.process_message_async(request)
+                                else:
+                                    result = await asyncio.to_thread(agent.process_message, request)
+                                self._turn_suggestions = (
+                                    None if persist else get_and_consume_suggestions()
+                                )
                         finally:
                             conversation_persist.reset(persist_token)
 

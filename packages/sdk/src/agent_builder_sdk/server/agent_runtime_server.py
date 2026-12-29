@@ -97,7 +97,11 @@ from agent_builder_sdk.server.streaming_agent_pool import StreamingAgentPool
 from agent_builder_sdk.streaming.config import StreamingConfig
 from agent_builder_sdk.task.task_manager import TaskManager
 from agent_builder_sdk.task_handler import TaskHandler
-from agent_builder_sdk.utils import build_agentic_api_endpoint_from_env, mcp_session_active
+from agent_builder_sdk.utils import (
+    A2A_CHAT_SUGGESTIONS_EXT,
+    build_agentic_api_endpoint_from_env,
+    mcp_session_active,
+)
 
 if TYPE_CHECKING:
     from multiprocessing.synchronize import Event as EventType
@@ -630,6 +634,7 @@ class AgentRuntimeServer(BaseServer):
                 self._restore_requested,
             )
             return
+        # A scope choice: a sync greeting turn would work, but would hold a worker thread.
         if not hasattr(self.agent, "process_message_async"):
             logger.warning(
                 "Proactive greeting skipped: greeting_prompt requires an async orchestrator"
@@ -641,9 +646,9 @@ class AgentRuntimeServer(BaseServer):
         """Run ``prompt`` as a turn kept out of conversation history and post the reply to chat.
 
         The turn goes through the queue, so the orchestrator writes the greeting with its own
-        system prompt. The reply is not sent when a restore request or another turn arrived
-        first, when the turn failed or returned no text, or when it took longer than
-        ``_GREETING_TIMEOUT_SECONDS``.
+        system prompt. Suggestion chips that the turn adds go with it. The reply is not sent
+        when a restore request or another turn arrived first, when the turn failed or returned
+        no text, or when it took longer than ``_GREETING_TIMEOUT_SECONDS``.
         A failure is logged and not raised: the agent is already serving requests.
         """
         try:
@@ -675,6 +680,7 @@ class AgentRuntimeServer(BaseServer):
                 message=response.message,
                 context_id=str(uuid.uuid4()),
                 target_agent_instance_id="ATX_CHAT",
+                suggestions=response.metadata.get(A2A_CHAT_SUGGESTIONS_EXT),
             )
             logger.info("Proactive greeting sent to chat")
         except Exception:
