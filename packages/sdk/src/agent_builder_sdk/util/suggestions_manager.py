@@ -1,8 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Optional
+from typing import Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,8 @@ class SuggestionsManager:
     ContextVar. When a scope is active, add/get/clear operate on that turn-local holder instead
     of the shared one, so concurrent turns can't clobber or double-consume each other's
     suggestions (nor leak into a concurrent message/send turn). The message/send path never
-    opens a scope, so it keeps using the shared holder — behavior unchanged.
+    opens a scope, so it keeps using the shared holder — behavior unchanged. A queued turn
+    submitted with ``persist=False`` runs in ``turn_scope()``: no message/send reply is its own.
     """
 
     def __init__(self) -> None:
@@ -50,6 +52,15 @@ class SuggestionsManager:
         path never calls this, so it continues to use the shared holder.
         """
         self._scope.set(_Holder())
+
+    @contextmanager
+    def turn_scope(self) -> Iterator[None]:
+        """``begin_turn_scope`` for a task that runs other turns afterwards: ends with the block."""
+        token = self._scope.set(_Holder())
+        try:
+            yield
+        finally:
+            self._scope.reset(token)
 
     def add_suggestions(self, suggestions: list[str]) -> None:
         """Add suggestions to be included in the next message."""
@@ -84,6 +95,13 @@ def begin_turn_scope() -> None:
     """Open a per-turn suggestion scope (concurrent streaming). The message/send path never
     calls it, so its shared-holder behavior is unchanged."""
     _suggestions_manager.begin_turn_scope()
+
+
+@contextmanager
+def turn_scope() -> Iterator[None]:
+    """Isolate the suggestions that are set and consumed inside the block."""
+    with _suggestions_manager.turn_scope():
+        yield
 
 
 def add_suggestions(suggestions: list[str]) -> None:
