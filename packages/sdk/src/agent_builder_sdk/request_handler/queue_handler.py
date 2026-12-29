@@ -11,6 +11,7 @@ a queue and store responses for later retrieval.
 import asyncio
 import logging
 import time
+from contextlib import nullcontext
 from contextvars import Token
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -32,11 +33,16 @@ from ..message_queue import QueueRequest, QueueResponse, RequestQueue, RequestSt
 from ..orchestrator_strands.conversation.constants import MessageSourceType, classify_source
 from ..orchestrator_strands.conversation.repository import (
     TurnErrorNote,
+    conversation_persist,
     turn_deadline,
     turn_error_note,
 )
 from ..ui_chat.a2ui import add_missing_surfaces
-from ..util.suggestions_manager import clear_suggestions
+from ..util.suggestions_manager import (
+    clear_suggestions,
+    get_and_consume_suggestions,
+    turn_scope,
+)
 from ..utils import (
     A2A_CHAT_SUGGESTIONS_EXT,
     describe_agent_result,
@@ -84,6 +90,11 @@ class QueueRequestHandler(RequestHandler):
         self.timeout = timeout
         self.delayed_timeout = delayed_timeout
         self._current_request: Optional[QueueRequest] = None
+        # Dequeued turns whose messages are stored. A turn submitted with persist=False is not
+        # counted, so a value above zero means the conversation has started.
+        self.persisted_turns_started = 0
+        # Suggestions of the current persist=False turn, for its stored response.
+        self._turn_suggestions: Optional[List[str]] = None
 
     async def receive_request(self) -> Optional[Dict[str, Any]]:
         """
@@ -100,6 +111,11 @@ class QueueRequestHandler(RequestHandler):
                 return None
 
             self._current_request = request
+            # A turn that fails does not reach the assignment after the turn.
+            self._turn_suggestions = None
+            persist = request.context.get("persist", True)
+            if persist:
+                self.persisted_turns_started += 1
             logger.info(
                 "Received request %s from queue",
                 request.request_id,
@@ -123,6 +139,7 @@ class QueueRequestHandler(RequestHandler):
                 "priority": request.priority.value,
                 "created_at": request.created_at.isoformat(),
                 "transaction_id": request.context.get("transaction_id"),
+                "persist": persist,
             }
         except Exception as e:
             logger.error(f"Error receiving request from queue: {e}")
@@ -151,6 +168,7 @@ class QueueRequestHandler(RequestHandler):
             return False
 
         try:
+            suggestions = suggestions or self._turn_suggestions
             # Create response object
             response = QueueResponse(
                 request_id=self._current_request.request_id,
@@ -287,20 +305,36 @@ class QueueRequestHandler(RequestHandler):
                             ),
                         )
 
+                        persist = message_data.get("persist", True)
                         if classify_source(conv_context)[1] is MessageSourceType.USER:
                             deadline_token = turn_deadline.set(
                                 self._reply_deadline(
                                     message_data.get("created_at"), bool(req_context.sender)
                                 )
                             )
-                            note_token = turn_error_note.set(TurnErrorNote())
+                            # The note says that "Continue" resumes the turn: that needs its history.
+                            if persist:
+                                note_token = turn_error_note.set(TurnErrorNote())
 
                         # Process the message in thread pool to avoid blocking event loop
                         request = ProcessMessageRequest(message_data["message"], conv_context)
-                        if hasattr(agent, "process_message_async"):
-                            result = await agent.process_message_async(request)
-                        else:
-                            result = await asyncio.to_thread(agent.process_message, request)
+                        # Set on this task: process_message_async runs on it, asyncio.to_thread
+                        # copies its context, and a sync BaseOrchestrator copies it again to the
+                        # thread it runs the turn on.
+                        persist_token = conversation_persist.set(persist)
+                        try:
+                            # Any message/send reply built meanwhile takes the shared suggestions,
+                            # so a turn that is not a user's keeps its own out of them.
+                            with nullcontext() if persist else turn_scope():
+                                if hasattr(agent, "process_message_async"):
+                                    result = await agent.process_message_async(request)
+                                else:
+                                    result = await asyncio.to_thread(agent.process_message, request)
+                                self._turn_suggestions = (
+                                    None if persist else get_and_consume_suggestions()
+                                )
+                        finally:
+                            conversation_persist.reset(persist_token)
 
                         logger.info("Agent result: %s", describe_agent_result(result))
 

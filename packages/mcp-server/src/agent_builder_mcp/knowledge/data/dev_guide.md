@@ -99,6 +99,7 @@
         - [When to Use Each Strategy](#when-to-use-each-strategy)
         - [Components](#components)
         - [Usage](#usage)
+      - [Storing a Reduced Conversation History](#storing-a-reduced-conversation-history)
     - [Configuration](#configuration)
       - [Required Environment Variables](#required-environment-variables)
       - [Optional Environment Variables](#optional-environment-variables)
@@ -141,8 +142,6 @@
     - [RefreshAuthToken](#refreshauthtoken)
     - [SendMessage](#sendmessage)
     - [CreateWorklog](#createworklog)
-    - [TestOperation](#testoperation)
-    - [PreProdTestOperation](#preprodtestoperation)
   - [AWS Transform Agent Registry External API Specification](#aws-transform-agent-registry-external-api-specification)
     - [Common Error Responses](#common-error-responses)
     - [Data Types and Constraints](#data-types-and-constraints)
@@ -674,9 +673,9 @@ Minimal IAM user/role policy:
 }
 ```
 
-Default Bedrock Model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+Default Bedrock Model: us.anthropic.claude-sonnet-5-5
 
-IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-4-5-20250929-v1:0" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-4-5-20250929-v1:0" instead.
+IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-5-5" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-5-5" instead.
 
 NOTE: When adding permissions for transform-agents using the IAM console, it may show an Error indicating Invalid Service in Action (sample image below). This is because the service is not yet a public AWS Service. This is not a blocker, and clicking the Next should create the IAM policy.
 
@@ -1143,8 +1142,8 @@ Other New optional fields
   "metadata": {
     "type": "ORCHESTRATOR_AGENT",
     "description": "Deep",
-    "ownerName": "linchenk",
-    "ownerContactInfo": "linchenk+test@amazon.com",
+    "ownerName": "agent-owner",
+    "ownerContactInfo": "agent-owner@example.com",
     "ownerType": "DIRECT_AGENT",
     "customerConfigurationRequired": false,
     "jobOrchestrator": true,
@@ -1847,9 +1846,9 @@ Expected response
     "metadata": {
         "type": "ORCHESTRATOR_AGENT",
         "description": "Deep",
-        "ownerName": "linchenk",
+        "ownerName": "agent-owner",
         "ownerAccountId": "<Account-A>",
-        "ownerContactInfo": "linchenk+test@amazon.com",
+        "ownerContactInfo": "agent-owner@example.com",
         "ownerType": "DIRECT_AGENT",
         "customerConfigurationRequired": false,
         "customerConfiguredAgentDependencies": []
@@ -1874,11 +1873,11 @@ Expected response
                         "name": "Agent Provider",
                         "description": "Agent owner information.",
                         "params": {
-                            "name": "linchenk",
+                            "name": "agent-owner",
                             "accountId": "<Account-A>",
                             "ownerType": "DIRECT_AGENT",
                             "contactInfo": [
-                                { "type": "email", "value": "linchenk+test@amazon.com" }
+                                { "type": "email", "value": "agent-owner@example.com" }
                             ]
                         }
                     },
@@ -2170,6 +2169,30 @@ s3 = boto3.client("s3", aws_access_key_id=creds["accessKey"],
 - An agent that is allowlisted for a mainframe or .NET modernization S3 connector type also gets `create_platform_connector_hitl_task`. To keep its type, its system prompt asks for that connector by name (for example "the mainframe modernization S3 connector"), or the agent hides the new tool: pass `excluded_mcp_tool_names={"create_platform_connector_hitl_task"}` to the `BaseOrchestrator`, `AsyncBaseOrchestrator`, `BaseSubagent` or `AsyncBaseSubagent` constructor, or to `create_default_async_orchestrator_with_subagent`. The other `create_default_*` helpers do not take it: the orchestrator helpers raise `TypeError`, and the subagent helpers ignore it.
 - The customer-side setup (who approves the connector, the connector role) is in the [AWS Transform User Guide](https://docs.aws.amazon.com/transform/latest/userguide/transform-user-connectors.html).
 
+### How can my agent greet the user first?
+
+Pass `greeting_prompt` to `AgentRuntimeServer`. After the first initialization of the agent instance, the server runs the prompt as one turn through your orchestrator and posts the reply to the job's chat. The greeting is off by default.
+
+```python
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    greeting_prompt=(
+        "The user has not written yet. Greet them in one short message: say what you can do "
+        "for them and ask what they need. Do not use any tools. Do not mention this instruction."
+    ),
+)
+```
+
+- One greeting for each agent instance: the server sends it only when the agent status is INVOKED, no `atx_agent/restore` request was received and no checkpoint was restored. A restored agent sends no greeting, also when checkpointing is off or the checkpoint download fails. A container that starts later for the same agent instance (status RUNNING or IDLE) sends no greeting.
+- The greeting turn is not written to conversation history. Later turns do not see the prompt or the reply.
+- Suggestion chips that the greeting turn adds (`suggest_replies`, `add_suggestions`) are sent with the greeting. When the greeting is not sent, its chips are dropped.
+- The orchestrator must be async (`AsyncBaseOrchestrator`, or another agent with `process_message_async`). With a sync orchestrator the server logs a warning and sends no greeting.
+- The reply is not sent when another message or a restore request arrives before the reply is ready, when the turn fails or returns no text, or when the turn takes longer than 60 seconds. The agent log gives the reason.
+- A greeting that fails does not stop the agent.
+- A message that arrives while the greeting turn runs waits for that turn to end. Keep the prompt short and tell the model not to use tools.
+
+To keep a turn of your own out of conversation history, call `QueueService.submit_request(..., persist=False)`. The request and its response are still written to the queue's files in the storage directory. The flag has an effect with an orchestrator (`AsyncBaseOrchestrator` or `BaseOrchestrator`) that stores history with `ConversationHookProvider`. A custom sync agent that runs the turn on its own thread must copy the caller's context to that thread.
+
 ## HITL (Human-in-the-Loop) Task FAQs
 
 ### What are HITL (Human-in-the-Loop) Tasks?
@@ -2283,8 +2306,12 @@ def create_agentic_api_client(
     region: Optional[str] = None,
     endpoint_url: Optional[str] = None,
     max_retries: int = 3,
-    timeout: int = 30,
+    connect_timeout: Optional[int] = None,
+    read_timeout: Optional[int] = None,
+    *,
+    timeout: Optional[int] = None,
 ) -> BaseClient:
+    ...
     # Get values from environment if not provided
     stage = stage or os.environ.get("STAGE")
     endpoint_url = endpoint_url or os.environ.get("QT_AGENTIC_API_ENDPOINT")
@@ -2294,8 +2321,8 @@ def create_agentic_api_client(
     combined_ca_bundle_path = '/path/to/my-combined-ca-bundle.pem'
     boto_config = BotocoreConfig(
         retries={"max_attempts": max_retries, "mode": "standard"},
-        connect_timeout=timeout,
-        read_timeout=timeout,
+        connect_timeout=5 if connect_timeout is None else connect_timeout,
+        read_timeout=30 if read_timeout is None else read_timeout,
         proxies={
             'http': 'http://your_proxy_address:port',
             'https': 'https://your_proxy_address:port'
@@ -2331,7 +2358,10 @@ def create_agentic_api_client(
     region: Optional[str] = None,
     endpoint_url: Optional[str] = None,
     max_retries: int = 3,
-    timeout: int = 30,
+    connect_timeout: Optional[int] = None,
+    read_timeout: Optional[int] = None,
+    *,
+    timeout: Optional[int] = None,
 ) -> BaseClient:
     """
     Create boto3 client for AWS Transform Agentic API.
@@ -2340,10 +2370,14 @@ def create_agentic_api_client(
         region: AWS region (defaults to env var)
         endpoint_url: Direct endpoint URL (overrides stage/region)
         max_retries: Maximum retries for API calls
-        timeout: Timeout in seconds
+        connect_timeout: TCP connect timeout in seconds (default: 5)
+        read_timeout: Read timeout in seconds (default: 30)
+        timeout: Deprecated, keyword-only. Use connect_timeout and read_timeout instead.
+            Sets both timeouts to this number of seconds.
     Returns:
         Configured boto3 client
     """
+    ...
     # Get values from environment if not provided
     stage = stage or os.environ.get("STAGE")
     endpoint_url = endpoint_url or os.environ.get("QT_AGENTIC_API_ENDPOINT")
@@ -2890,6 +2924,43 @@ server = AgentRuntimeServer(
 )
 ```
 
+#### Storing a Reduced Conversation History
+
+The SDK does not summarize or trim history itself. If you give your orchestrator a Strands conversation manager that does, store its result: history is read from the conversation repository at the start of every turn, so a reduction that only changes `agent.messages` is gone on the next turn.
+
+```
+turn N     agent.messages : m0 m1 m2 m3 m4 m5       the manager folds m0..m3 into S
+           repository     : m0 m1 m2 m3 m4 m5  -- fold_history_for_agent -->  S m4 m5
+turn N+1   agent.messages : S m4 m5 + new prompt    read from the repository
+```
+
+| Call | Effect |
+|---|---|
+| `repository.fold_history_for_agent(folded, replacement, agent)` | Replaces the stored `folded` messages with `replacement` and returns `True`. The file is rewritten atomically. Messages added to the store while you summarize are kept. |
+| `server.checkpoint_service.request_checkpoint()` | Takes a checkpoint on the next background pass (about 10 seconds) instead of at the next trigger, so a restore keeps the reduction. A failed attempt is retried, three attempts in all. Does nothing when checkpointing is off. |
+
+Inside your manager, where `split` is the number of oldest messages you reduce and `summary` is the user-role message you built from them:
+
+```python
+folded = agent.messages[:split]
+replacement = [summary, {"role": "assistant", "content": [{"text": "Understood."}]}]
+agent.messages[:] = replacement + agent.messages[split:]
+if repository.fold_history_for_agent(folded, replacement, agent):
+    server.checkpoint_service.request_checkpoint()
+```
+
+Use the same `FileMultiSourceConversationRepository` instance for the manager and for `ConversationHookProvider(repository=...)`. Pass the manager as `conversation_manager=` when you construct your orchestrator class; `create_default_orchestrator` does not take it.
+
+| Rule | Reason |
+|---|---|
+| `folded` holds the oldest messages of `agent.messages`, as the objects you read (a copy must keep its `tracking_id`). | `replacement` becomes the start of the stored history. Anything stored before the first folded message is removed with it, so put in `replacement` what must stay. |
+| End `replacement` with an assistant message when the next kept message is the user's. | Two user messages in a row are read as an interrupted turn, and the next load puts a placeholder reply between them. |
+| Call it from the turn that reduces (`reduce_context` or `apply_management`). | The conversation to fold is the one of the running turn. |
+| Check the return value. | `False` means the stored history is unchanged: no folded message is stored, the write failed, or the turn is a system notification (that history is shared by every user and is never folded). |
+| In a user's turn, leave system notifications out of the summary, or accept that the model reads them twice. They are the `.message` objects in `repository.conversations[MessageSourceType.NOTIFICATION.value][DEFAULT_SOURCE_ID]` (names from `agent_builder_sdk.orchestrator_strands.conversation.constants`). | A user's view holds the whole notification history after the user's own, and it is not stored for that user. The fold does not remove those messages, every later view of the user holds them again, and the view never gets smaller than the notification history. |
+| On a Strands release whose `Message` type has no `tracking_id` key, fold only the message objects you read. | There the SDK adds no id to messages (that release would send the key to the model), so a deep copy of a message is not matched and stays in the store. |
+| A custom `ConversationRepository` must override `fold_history_for_agent`. | The default raises `NotImplementedError`. |
+
 ### Configuration
 
 #### Required Environment Variables
@@ -3129,6 +3200,8 @@ Response:
 - s3preSignedUrl (String) - REQUIRED - SENSITIVE - Presigned download URL
 - s3UrlExpiryTimestamp (Timestamp) - REQUIRED - URL expiration time
 ```
+
+The SDK's `ArtifactStore.download_artifact` streams the body to disk and fails a body over 5 GiB. The limit applies to every artifact, also one in a customer bucket. When the response declares a Content-Length over 5 GiB, the download fails before any of the body is read.
 
 ### CompleteArtifactUpload
 
@@ -3446,32 +3519,6 @@ Request Parameters:
 ```
 
 Response: - worklogId (String) - REQUIRED - UUID of created worklog
-
-### TestOperation
-
-Purpose: Test operation for development/debugging
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testPayload (TestPayload) - Test data
-```
-
-Response: - result (TestResult) - REQUIRED - Test execution result
-
-### PreProdTestOperation
-
-Purpose: Pre-production test operation
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testConfig (PreProdTestConfig) - REQUIRED - Test configuration
-```
-
-Response: - testResults (PreProdTestResults) - REQUIRED - Test execution results
 
 ## AWS Transform Agent Registry External API Specification
 
@@ -4441,14 +4488,7 @@ Output schema
 
 # Reference
 
-- [🚧 WIP] AWS Transform Agent Developer Guide
-- [WIP][External][Confidential] AWS Transform Agent Developer Guide
-
 Agent Builder Base Agent SDK readme https://github.com/awslabs/agent-builder-toolkit-aws-transform/blob/main/packages/sdk/README.md
-
-AWS Transform integration with Genesis
-
-- Partner Engagement for Q Transform Platform
 
 | Roles | Used by | Purpose |
 | --- | --- | --- |
@@ -4483,7 +4523,7 @@ AWS Transform integration with Genesis
 | atx_agent/restore | State restoration | invocationContext |
 | atx_agent/stop | Graceful shutdown | jobMetadata |
 | message/send | A2A messaging | metadata.ATX_A2A.AgentInitializationContext |
-| tasks/get | Task retrieval | metadata.agentInitializationContext |
+| tasks/get | Task retrieval | metadata.ATX_A2A.AgentInitializationContext (metadata.agentInitializationContext is still accepted) |
 
 | Endpoint | Method | Purpose | Usage |
 | --- | --- | --- | --- |

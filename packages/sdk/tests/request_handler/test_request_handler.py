@@ -14,6 +14,7 @@ from strands.agent import AgentResult
 from strands.types.exceptions import EventLoopException
 
 from agent_builder_sdk.custom_types.common_types import A2AMessage
+from agent_builder_sdk.custom_types.orchestrator_agent_types import ProcessMessageRequest
 from agent_builder_sdk.interfaces import AsyncBaseAgent, BaseAgent
 from agent_builder_sdk.message_queue import (
     QueueRequest,
@@ -22,7 +23,9 @@ from agent_builder_sdk.message_queue import (
     RequestStatus,
     ResponseStore,
 )
+from agent_builder_sdk.orchestrator_strands.base_orchestrator import BaseOrchestrator
 from agent_builder_sdk.orchestrator_strands.conversation.repository import (
+    conversation_persist,
     turn_deadline,
     turn_error_note,
 )
@@ -398,3 +401,137 @@ async def test_each_user_turn_gets_a_fresh_note() -> None:
 
     assert (await handler.response_store.get_response(first.request_id)).message == "note"
     assert (await handler.response_store.get_response(second.request_id)).error_message == "second"
+
+
+@pytest.mark.parametrize("persist", [False, True, None])
+@pytest.mark.parametrize(
+    ["agent_class", "process_method"],
+    [(BaseAgent, "process_message"), (AsyncBaseAgent, "process_message_async")],
+)
+async def test_turn_runs_with_conversation_persist_from_its_request(
+    queue_request_handler: QueueRequestHandler,
+    agent_result: AgentResult,
+    persist: Optional[bool],
+    agent_class: type,
+    process_method: str,
+) -> None:
+    context: dict[str, Any] = {} if persist is None else {"persist": persist}
+    queue_request_handler.request_queue.dequeue.side_effect = [
+        QueueRequest(context=context),
+        asyncio.CancelledError(),
+    ]
+    seen: list[bool] = []
+
+    def record(request: ProcessMessageRequest) -> AgentResult:
+        seen.append(conversation_persist.get())
+        return agent_result
+
+    mock_agent = create_autospec(agent_class, spec_set=True, instance=True)
+    getattr(mock_agent, process_method).side_effect = record
+
+    await queue_request_handler.start_processing(AsyncMock(return_value=mock_agent))
+
+    assert seen == [persist is not False]
+    assert conversation_persist.get() is True
+
+
+async def test_conversation_persist_is_reset_when_the_turn_fails(
+    queue_request_handler: QueueRequestHandler,
+) -> None:
+    queue_request_handler.request_queue.dequeue.side_effect = [
+        QueueRequest(context={"persist": False}),
+        asyncio.CancelledError(),
+    ]
+    mock_agent = create_autospec(AsyncBaseAgent, spec_set=True, instance=True)
+    mock_agent.process_message_async.side_effect = RuntimeError("model unavailable")
+
+    await queue_request_handler.start_processing(AsyncMock(return_value=mock_agent))
+
+    mock_agent.process_message_async.assert_awaited_once()
+    assert conversation_persist.get() is True
+
+
+@pytest.mark.parametrize("persist", [False, True])
+async def test_persist_reaches_the_turn_of_a_sync_base_orchestrator(
+    queue_request_handler: QueueRequestHandler, agent_result: AgentResult, persist: bool
+) -> None:
+    queue_request_handler.request_queue.dequeue.side_effect = [
+        QueueRequest(message="hi", context={"persist": persist}),
+        asyncio.CancelledError(),
+    ]
+    seen: List[bool] = []
+
+    async def invoke(*args: Any, **kwargs: Any) -> AgentResult:
+        seen.append(conversation_persist.get())
+        return agent_result
+
+    orchestrator = BaseOrchestrator(system_prompt="s", model=MagicMock())
+    with patch.object(orchestrator, "_invoke_with_source", side_effect=invoke):
+        await queue_request_handler.start_processing(AsyncMock(return_value=orchestrator))
+
+    assert seen == [persist]
+
+
+async def test_only_stored_turns_count_as_started(
+    queue_request_handler: QueueRequestHandler,
+) -> None:
+    queue_request_handler.request_queue.dequeue.side_effect = [
+        QueueRequest(context={"persist": False}),
+        QueueRequest(context={}),
+        QueueRequest(context={"persist": True}),
+    ]
+
+    for _ in range(3):
+        await queue_request_handler.receive_request()
+
+    assert queue_request_handler.persisted_turns_started == 2
+
+
+async def test_the_note_of_a_turn_after_an_unstored_turn_keeps_its_own_chip() -> None:
+    """Chips of an earlier persist=False turn do not replace the Continue chip of the next turn."""
+    handler = _user_handler()
+    unstored, failing = QueueRequest(context={"persist": False}), _chat_user_request()
+    handler.request_queue.dequeue.side_effect = [unstored, failing, asyncio.CancelledError()]
+    agent = create_autospec(AsyncBaseAgent, spec_set=True, instance=True)
+    failure = RuntimeError("model unavailable")
+
+    async def process(_request: Any) -> AgentResult:
+        note = turn_error_note.get()
+        if note is None:
+            add_suggestions(["Tell me more"])
+            return AgentResult(
+                stop_reason="end_turn",
+                message={"role": "assistant", "content": [{"text": "Hello"}]},
+                metrics=MagicMock(),
+                state={},
+            )
+        note.text, note.suggestions, note.exception = "note", ["Continue"], failure
+        raise failure
+
+    agent.process_message_async.side_effect = process
+    await handler.start_processing(AsyncMock(return_value=agent))
+
+    first = await handler.response_store.get_response(unstored.request_id)
+    second = await handler.response_store.get_response(failing.request_id)
+    assert first.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Tell me more"]
+    assert second.message == "note"
+    assert second.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Continue"]
+    assert second.extensions == [A2A_CHAT_SUGGESTIONS_EXT]
+
+
+async def test_an_unstored_user_turn_runs_with_a_deadline_but_without_a_note(
+    agent_result: AgentResult,
+) -> None:
+    """A "Continue" reply cannot resume a turn whose messages are not in the conversation history."""
+    handler = _user_handler()
+    request = QueueRequest(context=dict(context_id="c", user_id="user-1", persist=False))
+    seen: dict[str, Any] = {}
+
+    async def process(_request: Any) -> AgentResult:
+        seen["deadline"], seen["note"] = turn_deadline.get(), turn_error_note.get()
+        return agent_result
+
+    await _run_one_turn_for(handler, request, process)
+
+    assert seen["deadline"] is not None
+    assert seen["note"] is None

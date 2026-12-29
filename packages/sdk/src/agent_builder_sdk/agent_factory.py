@@ -126,7 +126,7 @@ def _create_default_orchestrator(
     *,
     with_subagent: bool = False,
     additional_custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model_id: str = "anthropic.claude-sonnet-5-5",
     model: Union[Model, str, None] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     with_base_guardrails: bool = False,
@@ -287,7 +287,7 @@ def create_default_orchestrator(
     storage_dir: str = "/tmp/orchestrator_agent",
     system_prompt: Optional[str] = None,
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model_id: str = "anthropic.claude-sonnet-5-5",
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     trace_attributes: Optional[dict[str, Any]] = None,
@@ -322,6 +322,9 @@ def create_default_orchestrator(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
+            does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
         Configured BaseOrchestrator instance with memory, hooks, and tools
@@ -354,7 +357,7 @@ def create_default_async_orchestrator(
     storage_dir: str = "/tmp/orchestrator_agent",
     system_prompt: Optional[str] = None,
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model_id: str = "anthropic.claude-sonnet-5-5",
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     metrics_config: Optional[MetricsConfig] = None,
@@ -384,6 +387,9 @@ def create_default_async_orchestrator(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
+            does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -415,7 +421,7 @@ def create_default_orchestrator_with_subagent(
     mcp_client: Optional[MCPClient] = None,
     storage_dir: str = "/tmp/orchestrator_agent",
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model_id: str = "anthropic.claude-sonnet-5-5",
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     metrics_config: Optional[MetricsConfig] = None,
@@ -449,6 +455,9 @@ def create_default_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
+            does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
 
     Returns:
         Configured BaseOrchestrator instance with memory, hooks, and tools
@@ -481,7 +490,7 @@ def create_default_async_orchestrator_with_subagent(
     mcp_client: Optional[MCPClient] = None,
     storage_dir: str = "/tmp/orchestrator_agent",
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model_id: str = "anthropic.claude-sonnet-5-5",
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     trace_attributes: Optional[dict[str, Any]] = None,
@@ -533,6 +542,9 @@ def create_default_async_orchestrator_with_subagent(
             empty right after tool results (see BlankReplyHookProvider).
         enable_prompt_caching: Turn on Bedrock prompt caching for the orchestrator's model (see
             AsyncBaseOrchestrator). Off by default.
+        boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
+            model is provided), for example Config(retries=dict(mode="adaptive")). A config that
+            does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
         enable_platform_skills: Load the packaged platform-knowledge skills, add the
             read_platform_skill_file tool for their reference files, and append the
             platform-skills contract to the system prompt. For agents running inside an
