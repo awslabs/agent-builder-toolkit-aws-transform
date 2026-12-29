@@ -863,10 +863,8 @@ class AgentRuntimeServer(BaseServer):
         streaming_config = self.streaming_config
 
         async def create_streaming_agent(user_storage_dir: str) -> AnyBaseAgent:
-            # Off the event loop: a sync factory lists MCP tools and creates model clients,
-            # which would otherwise stall every live stream while a new user's agent is built.
             agent = await self._create_agent_with_storage(
-                shared_mcp_client, user_storage_dir, off_loop=True, **agent_params
+                shared_mcp_client, user_storage_dir, **agent_params
             )
             # Attach the streaming hooks the agent declares (e.g. an orchestrator persists each
             # turn back to Chat, since a stream has no return value to persist; a sub-agent
@@ -887,10 +885,11 @@ class AgentRuntimeServer(BaseServer):
         logger.info("Concurrent streaming enabled: streaming agent pool ready")
 
     async def _create_agent_with_storage(
-        self, mcp_client: MCPClient, storage_dir: str, *, off_loop: bool = False, **agent_params
+        self, mcp_client: MCPClient, storage_dir: str, **agent_params
     ) -> AnyBaseAgent:
-        """Like _create_agent but with an explicit per-user storage_dir. off_loop runs a sync
-        factory in a worker thread."""
+        """Like _create_agent but with an explicit per-user storage_dir. A sync factory runs in a
+        worker thread: it lists MCP tools and creates model clients, which on the event loop would
+        stall /ping and every live stream."""
         if self._is_async_factory(self.agent_factory):
             async_factory = cast(AsyncAgentFactory, self.agent_factory)
             return await async_factory(mcp_client, storage_dir, **agent_params)
@@ -903,8 +902,6 @@ class AgentRuntimeServer(BaseServer):
             else:
                 sync_factory_no_kwargs = cast(SyncAgentFactoryNoKwargs, self.agent_factory)
                 build = functools.partial(sync_factory_no_kwargs, mcp_client, storage_dir)
-            if not off_loop:
-                return build()
             # Run in a copy of the caller's context, as asyncio.to_thread does, so ContextVars the
             # factory reads (e.g. the request context) are still set.
             loop = asyncio.get_running_loop()
