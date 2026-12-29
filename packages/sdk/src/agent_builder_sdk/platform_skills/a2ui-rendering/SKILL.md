@@ -136,6 +136,13 @@ checks the artifact, then renders it. Never give a URL or a data URL.
 }
 ```
 
+Upload the image as the `artifact-io` skill says, with these values. With other values the user sees
+"The image cannot be displayed", and you get no error:
+
+- `fileType`: `"OTHER"`, and `categoryType`: `"CUSTOMER_OUTPUT"` with `visibility="EXTERNAL"`.
+- `file_metadata.path`: ends in `.png`, `.jpg`, `.jpeg`, or `.gif`, and the file has that format.
+- Size: at most 10 MB.
+
 `artifactId` alone is enough for an artifact of the current conversation, so leave out
 `workspaceId` and `jobId`. Give them only when you know they are the IDs of the current
 conversation; never make them up, because the WebApp rejects a scope that is not the current one.

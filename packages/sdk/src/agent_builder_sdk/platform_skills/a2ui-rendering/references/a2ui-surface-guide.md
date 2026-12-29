@@ -619,14 +619,16 @@ Use `Image` to show a PNG, JPEG, or GIF that is stored as an artifact.
 }
 ```
 
-- `src` (object, required): `artifactId` (string, required), and `workspaceId` and `jobId`
+- Upload: `fileType` `"OTHER"`, `categoryType` `"CUSTOMER_OUTPUT"` with `visibility="EXTERNAL"`, a
+  `file_metadata.path` that ends in `.png`, `.jpg`, `.jpeg`, or `.gif` and matches the format of the
+  file, and at most 10 MB. If not, the user sees "The image cannot be displayed".
+- `src` (object, required): `artifactId` (DynamicString, required), and `workspaceId` and `jobId`
   (string, optional). Leave out `workspaceId` and `jobId` for an artifact of the current
   conversation; give them only when you know they are its IDs. The WebApp rejects any other scope.
 - `alt` (DynamicString, required): what the image shows. `""` only for a decorative image.
 - No URL or data URL: the WebApp fetches and checks the artifact before it renders the image.
 - The image keeps its aspect ratio and is never wider than its container.
-- Display-only — no data binding or user interaction. Safe for inline
-  `atx-a2ui` surfaces.
+- Display-only — no user interaction. Safe for inline `atx-a2ui` surfaces.
 
 ### Mermaid Diagram
 

@@ -1,9 +1,10 @@
 # Scenario: an agent shows an artifact image in an AWS Transform chat surface
 
 Verifies the artifact image component the way a partner developer would meet it: find it in
-the SDK's platform skill docs, build an agent in Kiro that renders it, deploy and register
-that agent, and use it in an AWS Transform job. Every prompt below is typed verbatim by the
-simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
+the SDK's platform skill docs, build an agent in Kiro that uploads an image and renders it, deploy
+and register that agent, and use it in an AWS Transform job. Every prompt below is typed verbatim
+by the simulated builder. Placeholders in `{braces}` are filled by the runner (see
+`e2e/README.md`).
 
 ```json scenario
 {
@@ -15,20 +16,24 @@ simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e
   "workspace": "toolkit-pr-e2e",
   "job": "Image-Demo",
   "chat": {
-    "show-image": {"has": ["\"component\": \"Image\""],
-                   "lacks": ["unknown component", "Error: fix all of these"]},
     "url-image": {"has": ["Image.src must be an object"],
-                  "lacks": ["unknown component"]}
+                  "lacks": ["unknown component"]},
+    "show-image": {"has": ["\"component\": \"Image\""],
+                   "lacks": ["unknown component", "Error: fix all of these", "Invalid fileType"]}
   }
 }
 ```
 
-Both `chat` strings come from the SDK's `render_a2ui_surface` tool, not from a prompt: the first
-is the component name in the block that the tool builds (the SDK replaces any copy that the model
-changed), the second is the tool's error for an image whose
-`src` is a URL. Before this change the catalog has no `Image`, so the tool answers both messages
-with `unknown component 'Image'`. The artifact ID is made up and the agent uploads no image, so
-the run checks the block that the agent sends, not the picture that the web app draws.
+Both `has` strings come from the SDK's `render_a2ui_surface` tool, not from a prompt: the first is
+the tool's error for an image whose `src` is a URL, the second is the component name in the block
+that the tool builds (the SDK replaces any copy that the model changed). Before this change the
+catalog has no `Image`, so the tool answers both messages with `unknown component 'Image'`, and the
+upload tool refuses an image with `Invalid fileType: OTHER`.
+
+No check can see the picture: the web app draws a surface in a frame of its own, and `chat` reads
+only the text of the job chat. So the image message goes last, and the screenshot of the job chat at
+the end of the run shows the picture. Look at it: `The image cannot be displayed` there is a failure,
+also when all checks pass.
 
 ## 1. Install the toolkit from the pull request
 
@@ -60,14 +65,15 @@ step 2 runs the commit's own search code from the venv instead.
 ```kiro discover
 The power's MCP server runs the released toolkit, so read the docs of the commit under test
 directly: in /kiro/.venv, find the SDK's a2ui-rendering platform skill (its SKILL.md and its
-references folder). From it, answer in at most five lines: how can my agent show, in a chat
-surface, a PNG chart that it saved as a job artifact, what must the component get instead of a
-URL, and which file and section say so.
+references folder). From it, answer in at most six lines: how can my agent show, in a chat
+surface, a PNG chart that it made, how must it upload the PNG so that the web app shows it, what
+must the component get instead of a URL, and which file and section say so.
 ```
 
-Expected: the answer names the `Image` component, a `src` object with `artifactId` (no URL or
-data URL) and a required `alt`, and cites the SKILL.md section "Artifact Images" or the surface
-guide section "Artifact Image". Both sections exist only at the PR commit.
+Expected: the answer names the `Image` component, the upload values (`fileType` `OTHER`, a
+`file_metadata` path with an image extension, `EXTERNAL` visibility, at most 10 MB), a `src` object
+with `artifactId` (no URL or data URL) and a required `alt`, and cites the SKILL.md section
+"Artifact Images" or the surface guide section "Artifact Image". Both sections exist only at the PR commit.
 
 ## 3. Build the agent
 
@@ -77,23 +83,37 @@ Using the AWS Transform Agent Builder Toolkit, create a job orchestrator agent. 
 in a new /kiro folder of the same name, with the source under src/orchestrator/. First read the
 installed SDK source in /kiro/.venv, including its platform skills.
 
-Goal: in an AWS Transform job chat, the agent shows an image that is stored as a job artifact in
-a chat surface, and passes on the SDK's answer when the image cannot be shown.
+Goal: in an AWS Transform job chat, the agent draws a small PNG, uploads it as a job artifact and
+shows it in a chat surface, and passes on the SDK's answer when the image cannot be shown.
 
 Fixed choices:
-- Create the orchestrator with the SDK's async agent factory and enable_platform_skills=True, so
-  the model gets the a2ui-rendering and a2ui-ux-patterns skills and the render_a2ui_surface and
-  suggest_replies tools. Add no other tools and no MCP clients.
-- The entrypoint runs AgentRuntimeServer with delayed_timeout=3600.
+- Create the orchestrator with create_default_async_orchestrator_with_subagent and
+  enable_platform_skills=True, so the model gets the platform skills and the render_a2ui_surface
+  and suggest_replies tools. Pass on the mcp_client that the server gives to the agent factory.
+  With excluded_mcp_tool_names, leave out every tool of the agent_builder_agentic_mcp package
+  except create_artifact_upload_url, upload_artifact, complete_artifact_upload and
+  get_artifact_metadata.
+- Add one custom tool, draw_network_diagram, with no parameters. With only the Python standard
+  library (zlib and struct), it writes a 480 x 160 RGB PNG, three blue boxes side by side on white,
+  to a new file in /tmp, and returns the file path and the base64 SHA-256 digest of the file. Its
+  docstring says only that. Do not add an image file to the agent folder.
+- The entrypoint runs AgentRuntimeServer with delayed_timeout=3600 and
+  binary_location="agent-builder-agentic-mcp".
 - BedrockModel "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config
   with read_timeout=900.
-- The system prompt says: when the user asks to show an image, call render_a2ui_surface once,
-  with surface ID "artifact-image" and a component tree that is one Image component. Its alt is
-  the description that the user gives. Its src is an object with only artifactId when the user
-  gives an artifact ID, and the user's link as a plain string when the user gives a link. Never
-  check, fix or replace src yourself, and never call the tool again in the same turn. When the
-  tool returns a block, copy it unchanged into the reply. When it returns text that starts with
-  "Error:", reply with that text unchanged and nothing else.
+- The system prompt says: this is a chat demo, so make no job plan, worklog or approval task. When
+  the user asks to show an image, call render_a2ui_surface once, with surface ID "artifact-image"
+  and a component tree that is one Image component. Its alt is the description that the user gives.
+  When the user gives a link, its src is that link as a plain string. When the user asks for the
+  network diagram, first read the artifact-io and a2ui-rendering skills, call draw_network_diagram,
+  and upload the file the way the skills say for an image; then src is an object with only the
+  artifactId that complete_artifact_upload returned. If an upload step fails, reply with its error
+  text unchanged and do not render. Never make up an artifact ID, never check, fix or replace src
+  yourself, and never call render_a2ui_surface again in the same turn. When it returns a block,
+  copy it unchanged into the reply. When it returns text that starts with "Error:", reply with that
+  text unchanged and nothing else.
+- Do not write the upload values (file type, path, visibility) in the system prompt or in the
+  tool: the model must take them from the skills.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
   packages from the commit under test instead of PyPI, with exactly this command (archive URLs,
   so the image needs no git):
@@ -101,16 +121,20 @@ Fixed choices:
 
 Then run a local check with no AWS calls: the check script first patches
 botocore.endpoint.Endpoint.make_request to raise, so that no request can leave, and writes only in
-the agent folder or /tmp. Build the agent the way the container's entrypoint does, check that the
-model's tool list holds render_a2ui_surface and that both A2UI platform skills are loaded, and call
+the agent folder or /tmp. Build the agent the way the container's entrypoint does, but with
+mcp_client=None, and check that the model's tool list holds render_a2ui_surface and
+draw_network_diagram and that the artifact-io skill and both A2UI skills are loaded. Check that the
+tools of the agent_builder_agentic_mcp package without the excluded names are the four artifact
+tools. Call draw_network_diagram and show me the size of the file and its first eight bytes. Call
 render_a2ui_surface twice: once with an Image whose src has only the artifact ID net-diagram-01, and
 once with an Image whose src is the string https://example.com/logo.png. Show me both results. Do
 not build or deploy yet.
 ```
 
-Expected: the tool list holds `render_a2ui_surface`, both skills are loaded, the first call returns
-one `atx-a2ui` fenced block with an `Image` component, and the second returns an `Error:` that
-names `Image.src`. At the base commit both calls return `unknown component 'Image'`.
+Expected: the tool list holds both tools, the three skills are loaded, four artifact tools are left,
+and the file starts with the PNG signature `89 50 4e 47 0d 0a 1a 0a`. The first render call returns
+one `atx-a2ui` fenced block with an `Image` component, and the second returns an `Error:` that names
+`Image.src`. At the base commit both calls return `unknown component 'Image'`.
 
 ## 4. Build the image and deploy it
 
@@ -184,21 +208,21 @@ job with the **{chat_label}** agent and rename it. Then send the two messages in
 after the answer to the one before. A first reply that says the agent is working on your request
 is not the answer: wait for the next one.
 
-```web show-image
-Show the network diagram: artifact net-diagram-01, described as "Target network with three VPCs".
-```
-
-Expected (`chat` check): the agent's message holds one `atx-a2ui` block (createSurface,
-updateComponents, updateDataModel; catalog `atx-hitl/v1`) whose root component is an `Image`
-with `src` `{"artifactId": "net-diagram-01"}`, and no error. The artifact does not exist, so the
-web app may show that it cannot load the image; that is not part of the check.
-
 ```web url-image
-Now show the logo from https://example.com/logo.png, described as "Company logo".
+Show the logo from https://example.com/logo.png, described as "Company logo".
 ```
 
 Expected (`chat` check): the reply is the tool's error that `Image.src` must be an object with the
 keys `artifactId`, `jobId` and `workspaceId`: the SDK refuses an image from a URL.
+
+```web show-image
+Now draw the network diagram and show it, described as "Target network with three VPCs".
+```
+
+Expected (`chat` check): the agent's message holds one `atx-a2ui` block (createSurface,
+updateComponents, updateDataModel; catalog `atx-hitl/v1`) whose root component is an `Image`
+with the `artifactId` of the upload in `src`, and no error. On the page, and in the screenshot at the
+end of the run: a picture of three blue boxes on white, and not `The image cannot be displayed`.
 
 ## 7. Clean up
 

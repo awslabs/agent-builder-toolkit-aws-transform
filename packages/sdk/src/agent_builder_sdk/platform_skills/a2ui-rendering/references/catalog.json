@@ -1816,7 +1816,7 @@
           "description": "The image artifact. artifactId alone is enough for an artifact of the current conversation; give workspaceId and jobId only when you know they are the IDs of the current conversation.",
           "properties": {
             "artifactId": {
-              "type": "string",
+              "type": "DynamicString",
               "required": true
             },
             "workspaceId": {

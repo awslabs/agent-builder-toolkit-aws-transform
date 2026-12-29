@@ -246,6 +246,7 @@ def test_optional_item_keys_may_be_left_out():
         # An artifact image needs only the artifact ID, and a decorative image has empty alt text.
         ({"component": "Image", "src": {"artifactId": "artifact-789"}, "alt": "Target network"}, None),
         ({"component": "Image", "src": {"artifactId": "a", "workspaceId": "w", "jobId": "j"}, "alt": ""}, None),
+        ({"component": "Image", "src": {"artifactId": {"path": "/image/id"}}, "alt": "Diagram"}, {"image": {"id": "a"}}),
     ],
 )
 def test_accepts_the_forms_the_catalog_and_the_docs_give(tree, data_model):
@@ -403,6 +404,9 @@ def test_relative_paths_are_valid_under_a_template():
          ["root: Image.src has no key 'url' (allowed: artifactId, jobId, workspaceId)",
           "root: Image.src is missing 'artifactId'",
           "root: Image.src.jobId is a component or a list; give text"]),
+        ({"component": "Image", "src": {"artifactId": {"url": "https://example.com/a.png"}}}, None,
+         ['root: Image.src.artifactId is an object; give text or a binding like {"path": "/data/title"}',
+          "root: Image is missing required prop 'alt'"]),
     ],
 )
 def test_rejects_the_forms_the_catalog_does_not_give(tree, data_model, issues):
