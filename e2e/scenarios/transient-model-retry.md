@@ -107,9 +107,11 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, and show me the class name of the retry strategy the orchestrator got from the factory and
-the class name of its model. Then call DrillModel's stream with one user message "Run the outage
+Then run a local check with no AWS calls. The script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. It needs no AWS
+credentials: set none, not even dummy ones. It writes only in the agent folder or /tmp. Build the
+agent the way the container's entrypoint does, and show me the class name of the retry strategy the
+orchestrator got from the factory and the class name of its model. Then call DrillModel's stream with one user message "Run the outage
 drill" and show the exception it raises, its error code, and what the SDK's is_transient (next to
 that retry strategy in the installed SDK) returns for it. Do not build or deploy yet.
 ```
