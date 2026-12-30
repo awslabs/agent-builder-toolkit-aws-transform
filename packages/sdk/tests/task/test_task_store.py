@@ -530,6 +530,29 @@ class TestFileTaskStore:
         assert cause in warnings[0].getMessage()
 
     @pytest.mark.asyncio
+    async def test_list_tasks_skips_file_removed_after_directory_scan(
+        self, temp_storage_dir: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A task file that is gone when it is read is skipped with a warning."""
+        store = FileTaskStore(storage_dir=temp_storage_dir)
+        for task_id in ("task-a", "task-b", "task-c"):
+            await store.store_task(make_task(task_id))
+        real_glob = Path.glob
+
+        def scan_then_remove_task_b(self: Path, pattern: str) -> List[Path]:
+            paths = list(real_glob(self, pattern))
+            (self / "task-b.json").unlink()
+            return paths
+
+        monkeypatch.setattr(Path, "glob", scan_then_remove_task_b)
+        with caplog.at_level(logging.WARNING, logger="agent_builder_sdk.task.file_task_store"):
+            tasks = await store.list_tasks()
+
+        assert [task.id for task in tasks] == ["task-a", "task-c"]
+        assert "task-b.json" in caplog.text
+        assert "FileNotFoundError" in caplog.text
+
+    @pytest.mark.asyncio
     async def test_update_during_listing_renames_after_directory_scan(
         self, temp_storage_dir: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
