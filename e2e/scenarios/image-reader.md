@@ -191,8 +191,7 @@ Do not deregister or delete anything.
 ```
 
 Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads
-jobOrchestrator and the chat UI label from the raw registry reply: the SDK's service model has
-neither field in the `GetAgentVersion` output, so the parsed reply does not show them.
+jobOrchestrator and the chat UI label from the registry's reply.
 
 ## 6. Use it in AWS Transform
 
