@@ -104,9 +104,10 @@ class StatelessAgentRuntimeServer(BaseServer):
         self.task_handler = TaskHandler()
         self.message_handler: Optional[MessageHandler] = None
 
-        # Create FastAPI app with lifespan
         self.heartbeat_service: Optional[HeartbeatService] = None
         self._cleanup_started = False
+
+        # Create FastAPI app with lifespan
         self.app = FastAPI(
             title="ATX AgentCore Compatible Stateless Agent Server", lifespan=self._lifespan
         )
