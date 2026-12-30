@@ -339,9 +339,20 @@ def get_subagent_instances(
 
     Returns:
         List[Dict[str, str]]: List of subagent summaries with agentInstanceId, agentType, and agentInstanceStatus.
+            Empty, with a warning in the log, when the service refuses the call because the job has ended
+            (TerminalResourceException). An empty list does not prove that the subagents completed their work.
+
+    Raises:
+        Exception: If there's any other error listing agent instances.
     """
     manager = get_agent_instance_manager()
-    agents = manager.list_agent_instances(requester_agent_instance_id)
+    try:
+        agents = manager.list_agent_instances(requester_agent_instance_id)
+    except botocore.exceptions.ClientError as error:
+        if error.response["Error"]["Code"] != "TerminalResourceException":
+            raise
+        logger.warning(f"No subagents listed, the service reports a terminal state: {error}")
+        return []
     return [
         agent
         for agent in agents.get("agentInstanceSummaries", [])
