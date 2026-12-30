@@ -43,16 +43,21 @@ _MAX_LIST_PAGE_SIZE = 100
 _CHECKPOINT_LABEL_PREFIX = "checkpoint-time-ns-"
 
 # Restore stages inside the destination under this prefix, so every rename stays on one
-# filesystem. Entries with the prefix are never moved or placed by a restore or zipped into a
-# checkpoint.
+# filesystem.
 _RESTORE_WORK_PREFIX = ".checkpoint-restore-"
 
-# Rename failures (cross-device, permission, mount point) that fall back to extracting
-# over the existing files.
+# The work dirs of an in-place restore, beside its targets. The prefix differs so that a killed
+# one is not taken for an interrupted swap.
+_IN_PLACE_WORK_PREFIX = ".checkpoint-in-place-"
+
+# Entries with these prefixes are never placed by a restore or zipped into a checkpoint.
+_WORK_PREFIXES = (_RESTORE_WORK_PREFIX, _IN_PLACE_WORK_PREFIX)
+
+# Rename failures (cross-device, permission, mount point) that fall back to replacing the
+# changed files one by one.
 _IN_PLACE_RESTORE_ERRNOS = {errno.EXDEV, errno.EACCES, errno.EPERM, errno.EBUSY}
 
-# A directory that accepts no new entry.
-_NO_NEW_ENTRY_ERRNOS = {errno.EACCES, errno.EPERM, errno.EROFS}
+_COMPARE_BLOCK_SIZE = 1024 * 1024
 
 
 def _raise_unless_removed(error: OSError) -> None:
@@ -66,16 +71,21 @@ def _members_to_restore(zip_file: zipfile.ZipFile) -> dict[tuple[str, ...], zipf
     members = {}
     for info in zip_file.infolist():
         parts = tuple(part for part in info.filename.split("/") if part not in ("", ".", ".."))
-        if parts and not any(part.startswith(_RESTORE_WORK_PREFIX) for part in parts):
+        if parts and not any(part.startswith(_WORK_PREFIXES) for part in parts):
             members[parts] = info
     return members
 
 
-def _overwrite(path: Path, data: bytes) -> None:
-    """Write over a file; its blocks are kept, so its old content still fits if this fails."""
-    with open(path, "r+b") as file:
-        file.write(data)
-        file.truncate()
+def _has_content(path: Path, zip_file: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether path is a regular file, not a symlink, with the content of the ZIP entry."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != info.file_size:
+            return False
+        with open(path, "rb") as live, zip_file.open(info) as stored:
+            blocks = iter(lambda: stored.read(_COMPARE_BLOCK_SIZE), b"")
+            return all(live.read(len(block)) == block for block in blocks)
+    except PermissionError:
+        return False  # it cannot be read, but a rename can still replace it
 
 
 class CheckpointRepository:
@@ -311,9 +321,9 @@ class CheckpointRepository:
         """Restore a specific past checkpoint by artifact id.
 
         Replaces the files only; it does not rebuild a running agent, queue or response store.
-        If the directory is read-only or an entry in it cannot be moved, the checkpoint is
-        extracted over the existing files and files that are not in it remain. If one of
-        them cannot be written, it raises and changes none.
+        If the directory is read-only or an entry in it cannot be moved, only the changed files
+        are replaced and files that are not in the checkpoint remain. If one of them cannot
+        be replaced, it raises and all live files stay.
         """
         restorable = {c["artifactId"] for c in self.list_restorable_checkpoints()}
         if artifact_id not in restorable:
@@ -399,8 +409,8 @@ class CheckpointRepository:
             input_bytes = 0
             skipped = 0
             for root, dirs, names in os.walk(source, onerror=_raise_unless_removed):
-                dirs[:] = [d for d in dirs if not d.startswith(_RESTORE_WORK_PREFIX)]
-                names = [n for n in names if not n.startswith(_RESTORE_WORK_PREFIX)]
+                dirs[:] = [d for d in dirs if not d.startswith(_WORK_PREFIXES)]
+                names = [n for n in names if not n.startswith(_WORK_PREFIXES)]
                 for file_path in (Path(root, name) for name in dirs + names):
                     try:
                         if file_path.is_file():
@@ -459,9 +469,9 @@ class CheckpointRepository:
 
         Existing entries move to a backup and the extracted ones move in. If a move
         fails, the entries already moved are put back. If the destination is read-only
-        or entries can't be renamed at all (cross-device, permission, mount point), the
-        ZIP is extracted over the existing files instead, which leaves files absent from
-        the checkpoint in place (see ``_extract_over_existing``).
+        or entries can't be renamed at all (cross-device, permission, mount point), only
+        the changed files are replaced, which leaves files absent from the checkpoint in
+        place (see ``_extract_over_existing``).
 
         Entries that cannot be put back stay in a backup directory inside the destination.
         The next restore that completes the swap removes it; one that fails or extracts
@@ -519,96 +529,80 @@ class CheckpointRepository:
             self._remove_restore_work_dir(path)
 
     def _extract_over_existing(self, zip_file_path: str, destination: Path) -> None:
-        """Replace the files that differ from the checkpoint; other files stay.
+        """Replace the files that differ from the checkpoint by renames; other files stay.
 
-        Every changed file is staged in a work dir beside it before the first live file
-        changes, so a damaged ZIP, a full disk or a target that cannot be written raises with
-        all live files unchanged. A symlink is replaced, never followed. A file in a directory
-        that accepts no new entry is overwritten; if that fails, its old content is written back.
+        Every changed file is staged in a work dir beside its target first, so a damaged ZIP, a
+        full disk or a directory that accepts no new file raises before a live file changes.
+        Then each live entry moves into the work dir and the staged one takes its place. If a
+        rename fails (for example a mounted file), all of them are undone. No live file is
+        written to, so a symlink or hard link never changes a file outside the destination.
         """
         work_dirs: dict[Path, Path] = {}  # live directory -> the work dir in it
-        moves: dict[Path, bool] = {}  # live path -> whether it can be overwritten instead
-        overwrites: dict[Path, tuple[bytes, bytes]] = {}  # live path -> (new, old)
-        undo: list[tuple[Path, bytes]] = []
+        renames: dict[Path, Path] = {}  # source -> target, in order
+        done: list[tuple[Path, Path]] = []
         try:
             with zipfile.ZipFile(zip_file_path, "r") as zip_file:
                 for parts, info in _members_to_restore(zip_file).items():
-                    data = b"" if info.is_dir() else zip_file.read(info)
                     # Stop at the first path that is not a real directory: a missing one and a
                     # symlink are staged with everything below them.
                     live, rest = destination / parts[0], parts[1:]
                     while rest and live.is_dir() and not live.is_symlink():
                         live, rest = live / rest[0], rest[1:]
-                    old: Optional[bytes] = None
-                    overwritable = False
-                    if live.exists() and not live.is_symlink():
-                        if live.is_dir():
-                            if info.is_dir():
-                                continue
-                            raise IsADirectoryError(
-                                errno.EISDIR, os.strerror(errno.EISDIR), str(live)
-                            )
-                        if rest or info.is_dir():
-                            raise NotADirectoryError(
-                                errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(live)
-                            )
-                        if live.is_file():
-                            with contextlib.suppress(PermissionError):
-                                old = live.read_bytes()
-                            if old == data:
-                                continue
-                            try:
-                                open(live, "r+b").close()
-                                overwritable = True
-                            except OSError as e:
-                                # A read-only mount or an immutable file: a rename fails too.
-                                if e.errno in (errno.EROFS, errno.EPERM):
-                                    raise
-                    try:
-                        if live.parent not in work_dirs:
-                            work_dirs[live.parent] = Path(
-                                tempfile.mkdtemp(dir=live.parent, prefix=_RESTORE_WORK_PREFIX)
-                            )
-                    except OSError as e:
-                        if old is None or not overwritable or e.errno not in _NO_NEW_ENTRY_ERRNOS:
-                            raise
-                        overwrites[live] = (data, old)
+                    if live.is_dir() and not live.is_symlink():
+                        if info.is_dir():
+                            continue
+                        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(live))
+                    is_file = not rest and not info.is_dir()
+                    if is_file and _has_content(live, zip_file, info):
                         continue
-                    staged = work_dirs[live.parent].joinpath(live.name, *rest)
+                    if live.parent not in work_dirs:
+                        work_dirs[live.parent] = Path(
+                            tempfile.mkdtemp(dir=live.parent, prefix=_IN_PLACE_WORK_PREFIX)
+                        )
+                    old = work_dirs[live.parent] / "old" / live.name
+                    new = work_dirs[live.parent] / "new" / live.name
+                    staged = new.joinpath(*rest)
                     if info.is_dir():
                         staged.mkdir(parents=True, exist_ok=True)
                     else:
                         staged.parent.mkdir(parents=True, exist_ok=True)
-                        staged.write_bytes(data)
-                        if live.is_file() and not live.is_symlink():
+                        with zip_file.open(info) as source, open(staged, "wb") as target:
+                            shutil.copyfileobj(source, target)
+                        if is_file and live.is_file() and not live.is_symlink():
                             shutil.copymode(live, staged)
-                    moves[live] = overwritable
-
-            for live, (data, old) in overwrites.items():
-                undo.append((live, old))
-                _overwrite(live, data)
-            # Paths that only a rename can replace go first, while a failure changes the least.
-            for live in sorted(moves, key=lambda path: moves[path]):
-                staged = work_dirs[live.parent] / live.name
-                if live.is_symlink() and staged.is_dir():
-                    live.unlink()  # a directory cannot be renamed over a symlink
-                try:
-                    os.replace(staged, live)
-                except OSError as e:
-                    # For example a mounted file: it can be written but not renamed over.
-                    if not moves[live] or e.errno not in _IN_PLACE_RESTORE_ERRNOS:
-                        raise
-                    undo.append((live, live.read_bytes()))
-                    _overwrite(live, staged.read_bytes())
+                    if os.path.lexists(live):
+                        old.parent.mkdir(exist_ok=True)
+                        renames[live] = old
+                    renames[new] = live
+            for source_path, target_path in renames.items():
+                os.replace(source_path, target_path)
+                done.append((source_path, target_path))
         except Exception:
-            for live, old in undo:
+            for source_path, target_path in reversed(done):
                 try:
-                    _overwrite(live, old)
+                    os.replace(target_path, source_path)
                 except OSError as e:
-                    logger.error(f"Could not write back the old content of {live}: {e}")
-            raise
-        finally:
+                    logger.error(f"Could not move {target_path} back to {source_path}: {e}")
+                    # Keep the work dir if it holds the live entry.
+                    work_dirs.pop(source_path.parent, None)
             for work_dir in work_dirs.values():
+                self._remove_restore_work_dir(work_dir)
+            raise
+        for work_dir in work_dirs.values():
+            self._remove_restore_work_dir(work_dir)
+
+    def _remove_in_place_leftovers(self) -> None:
+        """Remove the work dirs of a killed in-place restore; put back a file missing its target."""
+        for root, dirs, _ in os.walk(self.checkpoint_location):
+            for work_dir in (Path(root, d) for d in dirs if d.startswith(_IN_PLACE_WORK_PREFIX)):
+                old = work_dir / "old"
+                try:
+                    for name in os.listdir(old) if old.is_dir() else ():
+                        if not os.path.lexists(os.path.join(root, name)):
+                            os.replace(old / name, os.path.join(root, name))
+                except OSError as e:
+                    logger.error(f"Could not put back all files; kept in {old}: {e}")
+                    continue
                 self._remove_restore_work_dir(work_dir)
 
     def _undo_interrupted_restore(self) -> None:
@@ -686,6 +680,7 @@ class CheckpointRepository:
         try:
             # Before the list call: if that fails, the agent runs on the files that are here.
             self._undo_interrupted_restore()
+            self._remove_in_place_leftovers()
             newest = self._newest_checkpoint()
             if newest:
                 self.retrieve_checkpoint(self.checkpoint_location, artifact_id=newest["artifactId"])

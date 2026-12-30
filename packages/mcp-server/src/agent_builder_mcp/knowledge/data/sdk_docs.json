@@ -1008,7 +1008,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/checkpoint/checkpoint_manager.py",
     "module": "agent_builder_sdk.checkpoint.checkpoint_manager",
-    "docstring": "Roll back to a specific checkpoint, serialized against background checkpointing.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, the checkpoint is\nextracted over the existing files and files that are not in it remain; the return\nvalue is still True. If that extract fails partway, the return value is False and\nonly some of the files are restored.",
+    "docstring": "Roll back to a specific checkpoint, serialized against background checkpointing.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, only the changed files\nare replaced and files that are not in the checkpoint remain; the return value is\nstill True. If one of them cannot be replaced, it is False and all live files stay.",
     "signature": "restore_checkpoint(artifact_id: str) -> bool"
   },
   {
@@ -1057,7 +1057,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/checkpoint/checkpoint_repository.py",
     "module": "agent_builder_sdk.checkpoint.checkpoint_repository",
-    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, the checkpoint is\nextracted over the existing files and files that are not in it remain. If one of\nthem cannot be written, it raises and changes none.",
+    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, only the changed files\nare replaced and files that are not in the checkpoint remain. If one of them cannot\nbe replaced, it raises and all live files stay.",
     "signature": "restore_checkpoint(artifact_id: str, destination_path: Optional[str] = None) -> None"
   },
   {
