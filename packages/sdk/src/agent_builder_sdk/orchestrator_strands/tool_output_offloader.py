@@ -10,13 +10,15 @@ import os
 import re
 import uuid
 from contextvars import ContextVar
-from typing import AbstractSet, Any, FrozenSet, List, Optional, Sequence
+from typing import TYPE_CHECKING, AbstractSet, Any, FrozenSet, List, Optional, Sequence
 
 from strands.hooks import AfterToolCallEvent
-from strands.plugins import hook
 from strands.storage import LocalFileStorage
 from strands.types.tools import ToolResult, ToolResultContent
 from strands.vended_plugins.context_offloader import ContextOffloader
+
+if TYPE_CHECKING:
+    from strands import Agent
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +33,19 @@ _MAX_INDENTED_GROWTH = 3
 # A JSON string with its escapes, a structural character, or a number or literal name.
 _JSON_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[{}\[\],:]|[^\s{}\[\],:"]+')
 
-# Tools whose result the model acts on as a whole: a loaded skill, recalled memory, a subagent's answer.
+# After the hooks passed through ``hooks=`` (order 0), so that they see the full result.
+_OFFLOAD_HOOK_ORDER = 70
+# Strands 1.63+ registers self._handle_tool_result in init_agent, with that order. Earlier versions
+# mark the method with @hook, which would run it before the hooks passed through ``hooks=``.
+_PARENT_MARKS_HANDLER = hasattr(ContextOffloader._handle_tool_result, "_hook_event_types")
+
+# Tools whose result the model acts on as a whole: a loaded skill or its reference file, recalled
+# memory, a subagent's answer, a rendered surface that the model copies into its reply.
 DEFAULT_KEEP_IN_CONTEXT_TOOLS: FrozenSet[str] = frozenset(
     {
         "skills",
+        "read_platform_skill_file",
+        "render_a2ui_surface",
         "memory",
         "discover_subagents",
         "send_message_to_subagent",
@@ -120,7 +131,9 @@ class ToolOutputOffloader(ContextOffloader):
     ``<storage_dir>/offloaded`` and replaced in the result by a preview of about ``preview_tokens``
     tokens and one reference per stored block. The model reads the rest with the
     ``retrieve_offloaded_content`` tool that the plugin registers: by line range, by pattern, or
-    whole. Image, document and other blocks stay in the result, after the preview.
+    whole. Image, document and other blocks stay in the result, after the preview. A result with a
+    search result block is left as it is, so that the model can cite it. Hooks passed through
+    ``hooks=`` see the full result.
 
     Retrieval by line range or pattern works on lines and returns at most ``max_result_tokens * 4``
     characters. A text block that holds a JSON object or array is therefore stored indented, one
@@ -193,6 +206,12 @@ class ToolOutputOffloader(ContextOffloader):
             evict_after_cycles=None,
         )
 
+    def init_agent(self, agent: "Agent") -> None:
+        """Bind the storage to the agent and register the handler once, after the agent's own hooks."""
+        super().init_agent(agent)
+        if _PARENT_MARKS_HANDLER:  # the override is not marked, so nothing else registers it
+            agent.add_hook(self._handle_tool_result, AfterToolCallEvent, order=_OFFLOAD_HOOK_ORDER)
+
     async def _should_offload_tool(self, tool_name: str, token_count: int, **kwargs: Any) -> bool:
         if tool_name in self._keep_in_context_tools:
             return False
@@ -207,7 +226,8 @@ class ToolOutputOffloader(ContextOffloader):
         """Offload the text and JSON blocks of an oversized result; keep its other blocks."""
         content = event.result["content"]
         offloadable = [block for block in content if _is_offloadable(block)]
-        if not offloadable:
+        # A model provider can reject a result that mixes search results with the preview text.
+        if not offloadable or any("searchResult" in block for block in content):
             return
         # The parent derives the file name from the tool-use id and pairs blocks with their stored
         # references by position. It gets a copy of the event with a generated id, so the name is
@@ -242,9 +262,3 @@ class ToolOutputOffloader(ContextOffloader):
             return
         kept = [block for block in content if not _is_offloadable(block) and "text" not in block]
         event.result = _with_content(staged.result, [*staged.result["content"], *kept])
-
-    # Strands <= 1.62 registers a plugin's @hook methods by discovery; 1.63+ registers
-    # self._handle_tool_result in init_agent. Mark the override only where the parent is marked, so
-    # the handler is registered exactly once on either.
-    if hasattr(ContextOffloader._handle_tool_result, "_hook_event_types"):
-        _handle_tool_result = hook(_handle_tool_result)  # type: ignore[call-overload]

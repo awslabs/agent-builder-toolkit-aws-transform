@@ -2735,11 +2735,12 @@ def agent_factory(mcp_client, storage_dir, **kwargs):
 | `storage_dir` | required | Directory for the files, which go to its `offloaded` subdirectory. Agents that share a conversation history must use the same one. |
 | `max_result_tokens` | 12,500 | A result is offloaded when its text and JSON blocks, as the tool returned them, exceed this estimate. One retrieval by line range or pattern returns at most 4 characters per token of this value (50,000 by default). |
 | `preview_tokens` | 1,000 | Size of the preview that stays in the conversation. |
-| `keep_in_context_tools` | `DEFAULT_KEEP_IN_CONTEXT_TOOLS` | Tools whose results are never offloaded: by default `skills`, `memory`, `discover_subagents` and the tools that send a message to a subagent. To add a tool, pass `DEFAULT_KEEP_IN_CONTEXT_TOOLS \| {"my_tool"}`. |
+| `keep_in_context_tools` | `DEFAULT_KEEP_IN_CONTEXT_TOOLS` | Tools whose results are never offloaded: by default `skills`, `read_platform_skill_file`, `render_a2ui_surface`, `memory`, `discover_subagents` and the tools that send a message to a subagent. To add a tool, pass `DEFAULT_KEEP_IN_CONTEXT_TOOLS \| {"my_tool"}`. |
 
 What to expect:
 
-- Only text and JSON blocks are offloaded. Image, document and other blocks stay in the result.
+- Only text and JSON blocks are offloaded. Image, document and other blocks stay in the result. A result with a search result block is not offloaded, so the model can cite it.
+- Hooks that you pass in `hooks=`, such as `ArtifactDeliveryHookProvider`, see the full result: the offloader runs after them.
 - The token count is the estimate of the agent's model (`count_tokens`), not a billing figure.
 - File names are generated. They hold no part of the tool name, the tool-use id or the tool output.
 - The offloader never deletes a file, so a reference stays valid for the whole job, also after a checkpoint restore. The files are part of the agent's storage directory: checkpoints include them and grow with them.

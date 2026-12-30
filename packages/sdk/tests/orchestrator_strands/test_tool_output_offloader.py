@@ -13,13 +13,14 @@ from typing import Any, Optional
 
 import pytest
 from strands import Agent, tool
-from strands.hooks import AfterToolCallEvent
+from strands.hooks import AfterToolCallEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.types.exceptions import StorageError
 from strands.types.tools import ToolResultContent
 from strands.vended_plugins.context_offloader import ContextOffloader
 from strands.vended_plugins.skills import AgentSkills
 
+from agent_builder_sdk.agent_factory import read_platform_skill_file
 from agent_builder_sdk.orchestrator_strands import tool_output_offloader as offloader_module
 from agent_builder_sdk.orchestrator_strands.base_orchestrator import AsyncBaseOrchestrator
 from agent_builder_sdk.orchestrator_strands.tool_output_offloader import (
@@ -30,6 +31,7 @@ from agent_builder_sdk.orchestrator_strands.tool_output_offloader import (
 from agent_builder_sdk.orchestrator_strands.tools.memory_tool import MemoryTool
 from agent_builder_sdk.orchestrator_strands.tools.send_message_tools import SendMessageTools
 from agent_builder_sdk.orchestrator_strands.tools.subagent_registry_tools import SubagentRegistryTools
+from agent_builder_sdk.ui_chat.a2ui import render_a2ui_surface
 
 THRESHOLD = 400
 PREVIEW = 20
@@ -188,6 +190,92 @@ async def test_orchestrator_model_gets_a_preview_and_reads_the_rest_with_the_ret
     assert parent_runs == 2  # once per tool call: the handler is registered exactly once
     assert [path.read_bytes().endswith(BIG.encode()) for path in _files(tmp_path)] == [True]
     assert Path(offloader.offload_dir) in _files(tmp_path)[0].parents
+
+
+@tool
+def image_and_big_output_tool() -> dict[str, Any]:
+    """Return an image and 200 numbered lines."""
+    return {"status": "success", "content": [IMAGE, {"text": BIG}]}
+
+
+@pytest.mark.parametrize("write_fails", [False, True], ids=["file written", "write fails"])
+async def test_turn_goes_on_with_the_image_and_the_preview_or_the_whole_result_when_the_write_fails(
+    tmp_path: Path, write_fails: bool
+) -> None:
+    model = _ScriptedModel([_tool_use("image_and_big_output_tool"), _text("done")])
+    offloader = ToolOutputOffloader(storage_dir=str(tmp_path), max_result_tokens=THRESHOLD, preview_tokens=PREVIEW)
+    if write_fails:
+        Path(offloader.offload_dir).write_text("a file where the offload directory should be")
+    orchestrator = AsyncBaseOrchestrator(
+        "", model=model, custom_tools=[image_and_big_output_tool], plugins=[offloader], callback_handler=None
+    )
+
+    reply = await orchestrator.invoke_async("go")
+
+    result = model.seen[1][-1]["content"][0]["toolResult"]
+    assert result["status"] == "success"
+    if write_fails:
+        assert result["content"] == [IMAGE, {"text": BIG}]
+    else:
+        assert result["content"][0]["text"].startswith("[Offloaded: 1 blocks")
+        assert result["content"][1:] == [IMAGE]
+    assert str(reply).strip() == "done"
+
+
+@pytest.mark.parametrize(
+    ("kept_tool", "tool_input", "expected"),
+    [
+        (
+            render_a2ui_surface,
+            {"surface_id": "s", "component_tree": {"component": "TextContent", "children": "word " * 200}},
+            "word " * 200,
+        ),
+        (
+            read_platform_skill_file,
+            {"skill_name": "hitl-loop", "path": "references/recovery.md"},
+            read_platform_skill_file(skill_name="hitl-loop", path="references/recovery.md"),
+        ),
+    ],
+    ids=["render_a2ui_surface", "read_platform_skill_file"],
+)
+async def test_model_gets_the_whole_result_of_a_surface_and_a_platform_skill_file(
+    tmp_path: Path, kept_tool: Any, tool_input: dict[str, Any], expected: str
+) -> None:
+    model = _ScriptedModel([_tool_use(kept_tool.tool_name, tool_input), _text("done")])
+    offloader = ToolOutputOffloader(storage_dir=str(tmp_path), max_result_tokens=THRESHOLD, preview_tokens=PREVIEW)
+    orchestrator = AsyncBaseOrchestrator(
+        "", model=model, custom_tools=[kept_tool], plugins=[offloader], callback_handler=None
+    )
+
+    await orchestrator.invoke_async("go")
+
+    assert len(expected) > THRESHOLD
+    assert expected in _last_tool_result_text(model.seen[1])
+    assert _files(tmp_path) == []
+
+
+async def test_hooks_of_the_agent_see_the_full_result_before_it_is_offloaded(tmp_path: Path) -> None:
+    seen: list[Any] = []
+
+    class Recorder(HookProvider):
+        def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+            registry.add_callback(AfterToolCallEvent, lambda event: seen.append(event.result["content"]))
+
+    model = _ScriptedModel([_tool_use("big_output_tool"), _text("done")])
+    offloader = ToolOutputOffloader(storage_dir=str(tmp_path), max_result_tokens=THRESHOLD, preview_tokens=PREVIEW)
+    orchestrator = AsyncBaseOrchestrator(
+        "",
+        model=model,
+        custom_tools=[big_output_tool],
+        hooks=[Recorder()],
+        plugins=[offloader],
+        callback_handler=None,
+    )
+
+    await orchestrator.invoke_async("go")
+
+    assert seen == [[{"text": BIG}]]
+    assert _last_tool_result_text(model.seen[1]).startswith("[Offloaded: 1 blocks")
 
 
 async def test_small_result_is_untouched(tmp_path: Path) -> None:
@@ -397,10 +485,20 @@ async def test_result_with_only_media_blocks_is_untouched(tmp_path: Path) -> Non
     assert _files(tmp_path) == []
 
 
+async def test_result_with_a_search_result_block_is_untouched(tmp_path: Path) -> None:
+    agent, _ = _agent(tmp_path)
+    content = [{"json": {"stdout": BIG}}, {"searchResult": {"source": "s", "title": "t", "content": [{"text": "x"}]}}]
+
+    result = await _after_tool_call(agent, content)
+
+    assert result["content"] == content
+    assert _files(tmp_path) == []
+
+
 @pytest.mark.parametrize(
     ("options", "tool_name", "offloaded"),
     [
-        ({}, "skills", False),
+        *[({}, name, False) for name in sorted(DEFAULT_KEEP_IN_CONTEXT_TOOLS)],
         ({}, "my_tool", True),
         ({"keep_in_context_tools": DEFAULT_KEEP_IN_CONTEXT_TOOLS | {"my_tool"}}, "my_tool", False),
         ({"keep_in_context_tools": set()}, "skills", True),
@@ -420,6 +518,8 @@ async def test_results_of_keep_in_context_tools_are_not_offloaded(
 def test_default_keep_in_context_tools_are_the_names_of_real_tools() -> None:
     tools = [
         AgentSkills.skills,
+        read_platform_skill_file,
+        render_a2ui_surface,
         MemoryTool.memory,
         SubagentRegistryTools.discover_subagents,
         SendMessageTools.send_message_to_subagent,
