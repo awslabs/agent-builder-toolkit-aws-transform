@@ -2705,6 +2705,7 @@ Pass the plugin to the orchestrator constructor, inside your agent factory:
 
 ```python
 from agent_builder_sdk.orchestrator_strands.base_orchestrator import AsyncBaseOrchestrator
+from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import TransientRetryStrategy
 from agent_builder_sdk.orchestrator_strands.tool_output_offloader import ToolOutputOffloader
 
 def agent_factory(mcp_client, storage_dir):
@@ -2712,6 +2713,7 @@ def agent_factory(mcp_client, storage_dir):
         system_prompt="You are a specialized orchestrator for...",
         mcp_clients=[mcp_client],
         plugins=[ToolOutputOffloader(storage_dir=storage_dir)],
+        retry_strategy=TransientRetryStrategy(),  # the create_default_* factories set this for you
     )
 ```
 
@@ -2763,7 +2765,7 @@ What to expect:
 - A result of `retrieve_offloaded_content` is never offloaded. A retrieval without `line_range` or `pattern` puts the whole stored block back into the conversation.
 - Retrieval by `line_range` or `pattern` works on lines. A text block that holds a JSON object or array is therefore stored indented, one value per line. Only the whitespace between tokens changes: numbers, strings, escapes, repeated keys and key order stay as the tool wrote them (`1.10` stays `1.10`). The file is larger than the compact text: at most 3 times indented, and when indentation would make it larger, the lines are not indented (at most 2 times). The indenting runs in a worker thread, not on the event loop.
 - JSON text is not indented when it is longer than 5,000,000 characters (`MAX_INDENTED_JSON_CHARS`; the check that the text is JSON takes several times the memory of the text) or when Python's `json.loads` rejects it, for example when it is nested more deeply than the recursion limit.
-- That text, and any other text, is stored as the tool returned it. Of a single line longer than `max_result_tokens * 4` characters (minified code, or one long string value inside JSON), only the start is readable by `line_range` or `pattern`. The rest needs a whole retrieval.
+- That text, and any other text, is stored as the tool returned it. Of a single line longer than `max_result_tokens * 4` characters (minified code, or one long string value inside JSON), only the start is readable by `line_range` or `pattern`. The rest needs a whole retrieval. If your tool redacts credentials, redact the values before `json.dumps`: a replacement that breaks the JSON leaves the result on one line.
 - `pattern` is a regular expression that the model writes. Strands runs it on the event loop, one line at a time, with no time limit. The search blocks the event loop until it ends, and a turn timeout does not interrupt it. An ordinary pattern is slow on a very long line: `.*ERROR.*` without a match took about 9 seconds on one line of 80,000 characters, and the time grows with the square of the length. Plain text such as `ERROR` is fast. A pattern that backtracks heavily can take seconds on a line of 30 characters. If a tool returns very long lines, split them in the tool or add its name to `keep_in_context_tools`. Newer Strands releases (1.59.0 and later were checked) search a pattern with a nested quantifier, such as `(a+)+`, as plain text; 1.51.0 does not.
 - Requires `strands-agents>=1.51.0`, which is the minimum version of the SDK.
 
