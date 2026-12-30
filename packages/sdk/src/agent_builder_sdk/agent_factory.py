@@ -36,6 +36,9 @@ from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider imp
 from agent_builder_sdk.orchestrator_strands.hooks.memory_hook_provider import (
     MemoryHookProvider,
 )
+from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import (
+    TransientRetryStrategy,
+)
 from agent_builder_sdk.orchestrator_strands.tools.memory_tool import MemoryTool
 from agent_builder_sdk.orchestrator_strands.tools.send_message_tools import SendMessageTools
 from agent_builder_sdk.orchestrator_strands.tools.subagent_registry_tools import (
@@ -139,6 +142,7 @@ def _create_default_orchestrator(
     locale: Optional[str] = None,
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
+    enable_transient_retry: bool = True,
 ) -> OrchestratorT:
     logger.info("Creating default orchestrator with full feature set")
 
@@ -250,6 +254,10 @@ def _create_default_orchestrator(
         contract_prompt = get_platform_skills_contract_prompt()
         if contract_prompt:
             system_prompt += "\n\n" + contract_prompt
+    # retry_strategy=None turns Strands' retries off; leave it out to keep Strands' default.
+    retry_kwargs: dict[str, Any] = (
+        {"retry_strategy": TransientRetryStrategy()} if enable_transient_retry else {}
+    )
 
     # Create orchestrator with explicit hooks
     orchestrator = agent_class(
@@ -267,6 +275,7 @@ def _create_default_orchestrator(
         plugins=[skills_plugin] if skills_plugin else None,
         locale=locale,
         enable_prompt_caching=enable_prompt_caching,
+        **retry_kwargs,
     )
 
     logger.info("Default orchestrator created successfully with memory and conversation support")
@@ -287,6 +296,7 @@ def create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
+    enable_transient_retry: bool = True,
 ) -> BaseOrchestrator:
     """
     Create a BaseOrchestrator instance with full memory and conversation support.
@@ -308,6 +318,10 @@ def create_default_orchestrator(
         model_id: Optional model ID for Bedrock inference
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
+        enable_transient_retry: Retry transient model failures (read timeouts, dropped
+            connections, Bedrock 5xx) and end a user turn that still fails with a note and a
+            Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
+            default retry, which retries throttling only.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -334,6 +348,7 @@ def create_default_orchestrator(
         locale=locale,
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
+        enable_transient_retry=enable_transient_retry,
     )
 
 
@@ -350,6 +365,7 @@ def create_default_async_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
+    enable_transient_retry: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support.
 
@@ -367,6 +383,10 @@ def create_default_async_orchestrator(
         model_id: Optional model ID for Bedrock inference
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
+        enable_transient_retry: Retry transient model failures (read timeouts, dropped
+            connections, Bedrock 5xx) and end a user turn that still fails with a note and a
+            Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
+            default retry, which retries throttling only.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -392,6 +412,7 @@ def create_default_async_orchestrator(
         locale=locale,
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
+        enable_transient_retry=enable_transient_retry,
     )
 
 
@@ -408,6 +429,7 @@ def create_default_orchestrator_with_subagent(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
+    enable_transient_retry: bool = True,
 ) -> BaseOrchestrator:
     """Create a BaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -429,6 +451,10 @@ def create_default_orchestrator_with_subagent(
         model_id: Optional model ID for Bedrock inference
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
+        enable_transient_retry: Retry transient model failures (read timeouts, dropped
+            connections, Bedrock 5xx) and end a user turn that still fails with a note and a
+            Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
+            default retry, which retries throttling only.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -455,6 +481,7 @@ def create_default_orchestrator_with_subagent(
         locale=locale,
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
+        enable_transient_retry=enable_transient_retry,
     )
 
 
@@ -479,6 +506,7 @@ def create_default_async_orchestrator_with_subagent(
     enable_prompt_caching: bool = False,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
+    enable_transient_retry: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -538,6 +566,10 @@ def create_default_async_orchestrator_with_subagent(
             the same name. read_platform_skill_file never reads skills_dir: for a replaced
             skill it still returns the packaged skill's reference files, so put the reference
             text of a replacing skill in its SKILL.md.
+        enable_transient_retry: Retry transient model failures (read timeouts, dropped
+            connections, Bedrock 5xx) and end a user turn that still fails with a note and a
+            Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
+            default retry, which retries throttling only.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -578,6 +610,7 @@ def create_default_async_orchestrator_with_subagent(
         locale=locale,
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
+        enable_transient_retry=enable_transient_retry,
     )
 
 
