@@ -145,8 +145,9 @@ class ToolOutputOffloader(ContextOffloader):
     text, and any other text, is stored as the tool returned it: of a single line longer than the
     retrieval limit, only the start is readable by line range or pattern, and the rest only by a
     whole retrieval. The pattern is a regular expression that the model writes. Strands runs it on
-    the event loop, line by line, with no time limit: a pattern that backtracks heavily on a long
-    line blocks the loop until the search ends.
+    the event loop, line by line, with no time limit. An ordinary pattern such as ``.*ERROR.*`` can
+    block the loop for seconds on one line of 80,000 characters, and a pattern that backtracks
+    heavily can do so on a short line.
 
     Files are never evicted, so a reference stays valid for as long as the directory exists: for
     another agent whose offloader uses the same ``storage_dir``, and after a checkpoint restore of
