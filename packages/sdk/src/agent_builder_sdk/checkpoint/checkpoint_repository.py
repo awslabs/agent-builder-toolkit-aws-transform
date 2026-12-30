@@ -446,8 +446,10 @@ class CheckpointRepository:
 
         Entries that cannot be put back stay in a backup directory inside the destination.
         The next restore that completes the swap removes it; one that fails or extracts
-        in place does not. Restores into one destination must not run concurrently. An
-        entry that a writer recreates during a failed swap is removed by the put-back.
+        in place does not. If the process is killed during the swap, the next
+        ``restore_if_available`` puts the entries back first. Restores into one destination
+        must not run concurrently. An entry that a writer recreates during a failed swap is
+        removed by the put-back.
         """
         destination = Path(destination_path)
         destination.mkdir(parents=True, exist_ok=True)
@@ -489,12 +491,34 @@ class CheckpointRepository:
                 raise
             logger.warning(f"Cannot swap {destination} ({e}); extracting over existing files")
             with zipfile.ZipFile(zip_file_path, "r") as zip_file:
+                # Check every entry before the first write: when the work dir could not be
+                # created, the archive was not staged and may be damaged.
+                if (damaged := zip_file.testzip()) is not None:
+                    raise zipfile.BadZipFile(f"Bad CRC-32 for file {damaged!r}")
                 zip_file.extractall(destination)
             return
         # The swap replaced every entry, so this work dir and the backups kept by earlier
-        # failed restores hold only superseded files.
+        # failed restores hold only superseded files. Rename this backup first: a kill during
+        # the removal must not look like an interrupted swap.
+        os.replace(backup, work_dir / "superseded")
         for path in scratch:
             self._remove_restore_work_dir(path)
+
+    def _undo_interrupted_restore(self) -> None:
+        """Put back the files of a restore whose process was killed during the swap.
+
+        Only such a restore leaves both ``staged`` and ``backup`` in its work dir. Entries
+        that it added and that did not exist before stay.
+        """
+        destination = Path(self.checkpoint_location)
+        for staged in list(destination.glob(f"{_RESTORE_WORK_PREFIX}*/staged")):
+            backup = staged.with_name("backup")
+            if not backup.is_dir():
+                continue
+            logger.warning(f"Putting back the files of an interrupted restore from {backup}")
+            names = [entry.name for entry in backup.iterdir()]
+            if self._undo_restore_swap(destination, backup, names, []):
+                self._remove_restore_work_dir(staged.parent)
 
     def _remove_restore_work_dir(self, path: Path) -> None:
         """Remove a restore work dir; log a warning with the cause if any of it remains.
@@ -549,6 +573,8 @@ class CheckpointRepository:
     def restore_if_available(self) -> bool:
         """Restore checkpoint if available, return True if restored."""
         try:
+            # Before the list call: if that fails, the agent runs on the files that are here.
+            self._undo_interrupted_restore()
             newest = self._newest_checkpoint()
             if newest:
                 self.retrieve_checkpoint(self.checkpoint_location, artifact_id=newest["artifactId"])

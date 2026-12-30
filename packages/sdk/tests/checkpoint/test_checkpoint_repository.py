@@ -736,6 +736,106 @@ class TestCreateCheckpointRepository:
         assert stranded.read_text() == "stranded"
         assert sorted(os.listdir(dest)) == [".checkpoint-restore-earlier", "live.txt", "new.txt"]
 
+    def test_corrupt_zip_is_not_extracted_over_read_only_destination(
+        self, checkpoint_repository: CheckpointRepository, tmp_path: Path
+    ) -> None:
+        """The in-place fallback checks the whole archive before it writes a file."""
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        (dest / "a.txt").write_text("live")
+        zip_path = tmp_path / "ckpt.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("a.txt", "checkpoint")
+            zf.writestr("b.txt", "damaged-entry")
+        zip_path.write_bytes(zip_path.read_bytes().replace(b"damaged-entry", b"DAMAGED-entry"))
+
+        with (
+            patch(
+                "agent_builder_sdk.checkpoint.checkpoint_repository.tempfile.mkdtemp",
+                side_effect=PermissionError(errno.EACCES, "Permission denied"),
+            ),
+            pytest.raises(zipfile.BadZipFile),
+        ):
+            checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
+
+        assert {p.name: p.read_text() for p in dest.iterdir()} == {"a.txt": "live"}
+
+    @pytest.mark.parametrize("renames_before_kill", range(7))
+    def test_restore_killed_during_swap_is_undone_at_next_start(
+        self,
+        checkpoint_repository: CheckpointRepository,
+        mock_artifact_store: Mock,
+        tmp_path: Path,
+        renames_before_kill: int,
+    ) -> None:
+        """A kill skips the undo; the next start puts the files back even if its list call fails.
+
+        Renames 1-3 move the live entries out, 4-6 move the checkpoint in, and the last one
+        marks the swap as complete.
+        """
+        live = {"a.txt": "live a", "b.txt": "live b", "sub/c.txt": "live c"}
+        restored = {name: "checkpoint" for name in live}
+        dest = tmp_path / "dest"
+        (dest / "sub").mkdir(parents=True)
+        for name, text in live.items():
+            (dest / name).write_text(text)
+        zip_path = tmp_path / "ckpt.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for name, text in restored.items():
+                zf.writestr(name, text)
+        real_replace = os.replace
+        renames: list[Any] = []
+
+        def replace_until_killed(src: Any, dst: Any) -> None:
+            if len(renames) == renames_before_kill:
+                raise KeyboardInterrupt  # like a kill, it skips the undo
+            renames.append(src)
+            real_replace(src, dst)
+
+        checkpoint_repository.checkpoint_location = str(dest)
+        with (
+            patch(
+                "agent_builder_sdk.checkpoint.checkpoint_repository.os.replace",
+                replace_until_killed,
+            ),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
+        mock_artifact_store.list_artifacts.side_effect = RuntimeError("no credentials yet")
+
+        assert checkpoint_repository.restore_if_available() is False
+
+        assert {
+            str(p.relative_to(dest)): p.read_text() for p in dest.rglob("*") if p.is_file()
+        } == live
+
+    def test_restore_killed_during_cleanup_keeps_the_restored_files(
+        self,
+        checkpoint_repository: CheckpointRepository,
+        mock_artifact_store: Mock,
+        tmp_path: Path,
+    ) -> None:
+        """After a complete swap the old files are superseded, so nothing is put back."""
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        (dest / "a.txt").write_text("live")
+        zip_path = tmp_path / "ckpt.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("a.txt", "checkpoint")
+        checkpoint_repository.checkpoint_location = str(dest)
+        with (
+            patch.object(
+                checkpoint_repository, "_remove_restore_work_dir", side_effect=KeyboardInterrupt
+            ),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
+        mock_artifact_store.list_artifacts.side_effect = RuntimeError("no credentials yet")
+
+        assert checkpoint_repository.restore_if_available() is False
+
+        assert (dest / "a.txt").read_text() == "checkpoint"
+
     def test_create_zip_skips_restore_scratch_dir(
         self, checkpoint_repository: CheckpointRepository, tmp_path: Path
     ) -> None:
