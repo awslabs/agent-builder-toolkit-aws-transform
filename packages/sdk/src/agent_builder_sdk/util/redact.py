@@ -63,8 +63,9 @@ _LINE_WORD = rf"(?!b?\\*[\"'][^\s\"']{{0,{_MIN_SECRET_LEN - 1}}}[\"'][,;:)\]}}]*
 _NOT_CODE = r"(?![\w.]+(?:\(\)|[(\[]\\?[\"']))"
 # Nor is a shell reference: $NAME, ${NAME}, $(command) or `command`.
 _NOT_SHELL_REF = r"(?!(?-i:\$[({]|(?:\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)|`[^`\n]*`)(?![^\s\"'\\])))"
-# Nor is YAML structure or a type: {secret}, Optional[str].
-_NOT_STRUCTURE = r"(?![^\s{}\[\]]*[{}\[\]])"
+# Nor is YAML structure or a type: {secret}, Optional[str]. A bracket after a quote or a backslash is
+# not part of it: it can close the JSON that holds the text.
+_NOT_STRUCTURE = r"(?![^\s{}\[\]\"'\\]*[{}\[\]])"
 _LINE_END = r"(?=[ \t\r]*(?:$|\\n|[#;\"']))"
 
 

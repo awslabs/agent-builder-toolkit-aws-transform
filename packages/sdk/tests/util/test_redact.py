@@ -98,6 +98,14 @@ class TestScrub:
         assert REDACTED in result
         assert not [part for part in ("Zq9x", "7Kp4", "m3Tw") if part in result]
 
+    @pytest.mark.parametrize("form", ["password: {}", "a: 1\n  - password: {}\n", "PASSWORD={}\n", "password = {}"])
+    @pytest.mark.parametrize("depth", [1, 2, 3])
+    def test_value_on_the_last_line_of_a_text_in_json(self, form, depth):
+        text = form.format(SECRET)
+        for _ in range(depth):
+            text = json.dumps({"config": text})
+        assert SECRET not in scrub(text) and SECRET not in scrub(repr(text))
+
     @pytest.mark.parametrize("form", ["PASSWORD={}", "  password = {}", "- password: {}"])
     def test_no_half_of_a_random_value_is_left(self, form):
         rng = random.Random(140)
