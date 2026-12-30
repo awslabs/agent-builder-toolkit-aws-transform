@@ -77,8 +77,8 @@ def _normalize_scenario(raw: dict[str, Any]) -> dict[str, Any]:
     - Drops the ``$schema`` IDE-hint key.
     - Falls back to ``user_message`` when ``prompt`` is absent.
 
-    Unknown keys (e.g. ``complexity``, ``metadata``) are left untouched here and
-    filtered out before schema validation by :func:`load_scenarios`.
+    Keys outside the schema (e.g. ``complexity``, ``metadata``) are left untouched here
+    and filtered out before schema validation by :func:`load_scenarios`.
     """
     data = {k: v for k, v in raw.items() if k != "$schema"}
     if "prompt" not in data and data.get("user_message"):
@@ -127,6 +127,7 @@ def _parse_scenario(data: dict[str, Any], scenario_file: Path | None = None) -> 
         prompt=data["prompt"],
         description=data["description"],
         assertions=data["assertions"],
+        complexity=data.get("complexity") or "medium",
         tags=data.get("tags", []),
         targets=data.get("targets", []),
         max_turns=data.get("max_turns", 10),
