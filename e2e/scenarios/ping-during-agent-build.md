@@ -94,20 +94,19 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls, as one script with /kiro/.venv/bin/python. The script
-first patches botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. It
-needs no AWS credentials: set none, not even dummy ones. It writes only in the agent folder or
-/tmp. Create the AgentRuntimeServer the way the entrypoint does, but serve its app with
-uvicorn.Server on 127.0.0.1 port 8080 as an asyncio task. When the server has started, await
-server._create_agent(None) in the same event loop (this is how the server builds the agent on its
-first request), then stop the server. Show me the model's tool list (it must hold
-build_ping_report), the line that build_ping_report returns, and that agent_factory is not a
-coroutine function. Do not build or deploy yet.
+Then run a local check with no AWS calls and no server, as one script with /kiro/.venv/bin/python.
+The script first patches botocore.endpoint.Endpoint.make_request to raise, so that no request can
+leave, and urllib.request.urlopen to raise urllib.error.URLError, so that every ping counts as not
+answered. It needs no AWS credentials: set none, not even dummy ones. It writes only in the agent
+folder or /tmp. It calls agent_factory(None, <a new temporary folder>) once. Show me the agent's
+tool list (it must hold build_ping_report), the line that build_ping_report returns (0 of 5 is
+correct here, because no server runs), and that agent_factory is not a coroutine function. Do not
+start a server, build or deploy yet.
 ```
 
-Expected: the tool list holds `build_ping_report`, the factory is synchronous, and the line has
-the form `pings answered during the build: <count> of 5`. At the PR commit the count is 5; on the
-base commit it is 0.
+Expected: the tool list holds `build_ping_report`, the factory is synchronous, and the line is
+`pings answered during the build: 0 of 5`: this check has no server. The deployed agent in step 5
+gives the count that this scenario verifies.
 
 ## 3. Build the image and deploy it
 
