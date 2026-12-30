@@ -104,6 +104,7 @@
       - [Required Environment Variables](#required-environment-variables)
       - [Optional Environment Variables](#optional-environment-variables)
       - [Bedrock Guardrails](#bedrock-guardrails)
+      - [Artifact Links in Replies](#artifact-links-in-replies)
       - [Available Tools & Integrations](#available-tools-integrations)
   - [AWS Transform Agentic API Specification](#aws-transform-agentic-api-specification)
     - [Common Error Responses](#common-error-responses)
@@ -142,8 +143,6 @@
     - [RefreshAuthToken](#refreshauthtoken)
     - [SendMessage](#sendmessage)
     - [CreateWorklog](#createworklog)
-    - [TestOperation](#testoperation)
-    - [PreProdTestOperation](#preprodtestoperation)
   - [AWS Transform Agent Registry External API Specification](#aws-transform-agent-registry-external-api-specification)
     - [Common Error Responses](#common-error-responses)
     - [Data Types and Constraints](#data-types-and-constraints)
@@ -1144,8 +1143,8 @@ Other New optional fields
   "metadata": {
     "type": "ORCHESTRATOR_AGENT",
     "description": "Deep",
-    "ownerName": "linchenk",
-    "ownerContactInfo": "linchenk+test@amazon.com",
+    "ownerName": "agent-owner",
+    "ownerContactInfo": "agent-owner@example.com",
     "ownerType": "DIRECT_AGENT",
     "customerConfigurationRequired": false,
     "jobOrchestrator": true,
@@ -1848,9 +1847,9 @@ Expected response
     "metadata": {
         "type": "ORCHESTRATOR_AGENT",
         "description": "Deep",
-        "ownerName": "linchenk",
+        "ownerName": "agent-owner",
         "ownerAccountId": "<Account-A>",
-        "ownerContactInfo": "linchenk+test@amazon.com",
+        "ownerContactInfo": "agent-owner@example.com",
         "ownerType": "DIRECT_AGENT",
         "customerConfigurationRequired": false,
         "customerConfiguredAgentDependencies": []
@@ -1875,11 +1874,11 @@ Expected response
                         "name": "Agent Provider",
                         "description": "Agent owner information.",
                         "params": {
-                            "name": "linchenk",
+                            "name": "agent-owner",
                             "accountId": "<Account-A>",
                             "ownerType": "DIRECT_AGENT",
                             "contactInfo": [
-                                { "type": "email", "value": "linchenk+test@amazon.com" }
+                                { "type": "email", "value": "agent-owner@example.com" }
                             ]
                         }
                     },
@@ -2171,6 +2170,30 @@ s3 = boto3.client("s3", aws_access_key_id=creds["accessKey"],
 - An agent that is allowlisted for a mainframe or .NET modernization S3 connector type also gets `create_platform_connector_hitl_task`. To keep its type, its system prompt asks for that connector by name (for example "the mainframe modernization S3 connector"), or the agent hides the new tool: pass `excluded_mcp_tool_names={"create_platform_connector_hitl_task"}` to the `BaseOrchestrator`, `AsyncBaseOrchestrator`, `BaseSubagent` or `AsyncBaseSubagent` constructor, or to `create_default_async_orchestrator_with_subagent`. The other `create_default_*` helpers do not take it: the orchestrator helpers raise `TypeError`, and the subagent helpers ignore it.
 - The customer-side setup (who approves the connector, the connector role) is in the [AWS Transform User Guide](https://docs.aws.amazon.com/transform/latest/userguide/transform-user-connectors.html).
 
+### How can my agent greet the user first?
+
+Pass `greeting_prompt` to `AgentRuntimeServer`. After the first initialization of the agent instance, the server runs the prompt as one turn through your orchestrator and posts the reply to the job's chat. The greeting is off by default.
+
+```python
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    greeting_prompt=(
+        "The user has not written yet. Greet them in one short message: say what you can do "
+        "for them and ask what they need. Do not use any tools. Do not mention this instruction."
+    ),
+)
+```
+
+- One greeting for each agent instance: the server sends it only when the agent status is INVOKED, no `atx_agent/restore` request was received and no checkpoint was restored. A restored agent sends no greeting, also when checkpointing is off or the checkpoint download fails. A container that starts later for the same agent instance (status RUNNING or IDLE) sends no greeting.
+- The greeting turn is not written to conversation history. Later turns do not see the prompt or the reply.
+- Suggestion chips that the greeting turn adds (`suggest_replies`, `add_suggestions`) are sent with the greeting. When the greeting is not sent, its chips are dropped.
+- The orchestrator must be async (`AsyncBaseOrchestrator`, or another agent with `process_message_async`). With a sync orchestrator the server logs a warning and sends no greeting.
+- The reply is not sent when another message or a restore request arrives before the reply is ready, when the turn fails or returns no text, or when the turn takes longer than 60 seconds. The agent log gives the reason.
+- A greeting that fails does not stop the agent.
+- A message that arrives while the greeting turn runs waits for that turn to end. Keep the prompt short and tell the model not to use tools.
+
+To keep a turn of your own out of conversation history, call `QueueService.submit_request(..., persist=False)`. The request and its response are still written to the queue's files in the storage directory. The flag has an effect with an orchestrator (`AsyncBaseOrchestrator` or `BaseOrchestrator`) that stores history with `ConversationHookProvider`. A custom sync agent that runs the turn on its own thread must copy the caller's context to that thread.
+
 ## HITL (Human-in-the-Loop) Task FAQs
 
 ### What are HITL (Human-in-the-Loop) Tasks?
@@ -2284,8 +2307,12 @@ def create_agentic_api_client(
     region: Optional[str] = None,
     endpoint_url: Optional[str] = None,
     max_retries: int = 3,
-    timeout: int = 30,
+    connect_timeout: Optional[int] = None,
+    read_timeout: Optional[int] = None,
+    *,
+    timeout: Optional[int] = None,
 ) -> BaseClient:
+    ...
     # Get values from environment if not provided
     stage = stage or os.environ.get("STAGE")
     endpoint_url = endpoint_url or os.environ.get("QT_AGENTIC_API_ENDPOINT")
@@ -2295,8 +2322,8 @@ def create_agentic_api_client(
     combined_ca_bundle_path = '/path/to/my-combined-ca-bundle.pem'
     boto_config = BotocoreConfig(
         retries={"max_attempts": max_retries, "mode": "standard"},
-        connect_timeout=timeout,
-        read_timeout=timeout,
+        connect_timeout=5 if connect_timeout is None else connect_timeout,
+        read_timeout=30 if read_timeout is None else read_timeout,
         proxies={
             'http': 'http://your_proxy_address:port',
             'https': 'https://your_proxy_address:port'
@@ -2332,7 +2359,10 @@ def create_agentic_api_client(
     region: Optional[str] = None,
     endpoint_url: Optional[str] = None,
     max_retries: int = 3,
-    timeout: int = 30,
+    connect_timeout: Optional[int] = None,
+    read_timeout: Optional[int] = None,
+    *,
+    timeout: Optional[int] = None,
 ) -> BaseClient:
     """
     Create boto3 client for AWS Transform Agentic API.
@@ -2341,10 +2371,14 @@ def create_agentic_api_client(
         region: AWS region (defaults to env var)
         endpoint_url: Direct endpoint URL (overrides stage/region)
         max_retries: Maximum retries for API calls
-        timeout: Timeout in seconds
+        connect_timeout: TCP connect timeout in seconds (default: 5)
+        read_timeout: Read timeout in seconds (default: 30)
+        timeout: Deprecated, keyword-only. Use connect_timeout and read_timeout instead.
+            Sets both timeouts to this number of seconds.
     Returns:
         Configured boto3 client
     """
+    ...
     # Get values from environment if not provided
     stage = stage or os.environ.get("STAGE")
     endpoint_url = endpoint_url or os.environ.get("QT_AGENTIC_API_ENDPOINT")
@@ -2960,6 +2994,43 @@ Bedrock guardrails provide content filtering and safety controls for your agent 
 - Configuration: Set BEDROCK_GUARDRAIL_ID and BEDROCK_GUARDRAIL_VERSION environment variables
 - Optional: Guardrails are optional - agents will work without them but won't have content filtering
 
+#### Artifact Links in Replies
+
+`Deeplinks.artifact(display_text, artifact_id, job_id=None, workspace_id=None)` builds a Markdown link to an artifact. The last segment of the link is the artifact's `artifactId`, not its file name or label. The earlier keyword `artifact_name=` still works and takes the same ID.
+
+The SDK can also add these links for you. `ArtifactDeliveryHookProvider` records each customer file that a turn verifies, and the reply of that turn gets a link to each file that it does not link yet. The feature is off until you add the hook to each orchestrator agent that answers users:
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_orchestrator
+from agent_builder_sdk.orchestrator_strands.hooks import ArtifactDeliveryHookProvider
+
+def agent_factory(mcp_client, storage_dir, **kwargs):
+    orchestrator = create_default_async_orchestrator(
+        mcp_client=mcp_client,
+        storage_dir=storage_dir,
+        system_prompt="...",
+        conversation_repository=kwargs.get("conversation_repository"),
+        memory_manager=kwargs.get("memory_manager"),
+    )
+    orchestrator.hooks.add_hook(ArtifactDeliveryHookProvider())
+    return orchestrator
+```
+
+The server also passes `workspace_id`, `job_id` and other keywords to the factory, so do not forward `**kwargs` to `create_default_async_orchestrator` as a whole; it does not accept them. The async orchestrator also serves `message/stream` turns.
+
+If you construct your own orchestrator, you can pass `ArtifactDeliveryHookProvider()` in `hooks=[...]` instead.
+
+| Rule | Detail |
+|---|---|
+| What is linked | An artifact for which a `get_artifact_metadata` tool result in the same turn shows `artifactType.categoryType` `CUSTOMER_OUTPUT` and `isS3ObjectPresent.publicBucket` `true`. A completed upload alone is not enough, so tell the model to call `get_artifact_metadata` after it uploads a customer file. |
+| Upload settings | Upload the file with `categoryType` `CUSTOMER_OUTPUT` and `visibility="EXTERNAL"` (the `visibility` argument of `create_artifact_upload_url`). The default visibility is `INTERNAL`, and `ArtifactStore` always uploads as `INTERNAL`. An `INTERNAL` upload is not visible to the user and gets no link. |
+| Tool name | Must be exactly `get_artifact_metadata`. If your MCP client adds a prefix to tool names, the hook records nothing. |
+| Servers | `AgentRuntimeServer` (`message/send` and `message/stream`). `StatelessAgentRuntimeServer` does not add links. |
+| Which replies | Replies to user turns only. Replies to subagents and notifications, and guardrail refusals, get no links. |
+| No duplicates | A file that the reply already links (a Markdown link or a `<...>` autolink to its `aws-transform://` deeplink) is not linked again. |
+| Link text | The artifact label, or else the file name, with Markdown characters escaped. The link URL contains only the `artifactId`. |
+| Streamed turns | On a `message/stream` turn, the link is added to the copy of the reply that is stored in the chat, not to the live stream. The user sees it after a reload. |
+
 #### Available Tools & Integrations
 
 Your agent automatically has access to AWS Transform tools via MCP integration (AWS Transform MCP).
@@ -3167,6 +3238,8 @@ Response:
 - s3preSignedUrl (String) - REQUIRED - SENSITIVE - Presigned download URL
 - s3UrlExpiryTimestamp (Timestamp) - REQUIRED - URL expiration time
 ```
+
+The SDK's `ArtifactStore.download_artifact` streams the body to disk and fails a body over 5 GiB. The limit applies to every artifact, also one in a customer bucket. When the response declares a Content-Length over 5 GiB, the download fails before any of the body is read.
 
 ### CompleteArtifactUpload
 
@@ -3484,32 +3557,6 @@ Request Parameters:
 ```
 
 Response: - worklogId (String) - REQUIRED - UUID of created worklog
-
-### TestOperation
-
-Purpose: Test operation for development/debugging
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testPayload (TestPayload) - Test data
-```
-
-Response: - result (TestResult) - REQUIRED - Test execution result
-
-### PreProdTestOperation
-
-Purpose: Pre-production test operation
-
-Request Parameters:
-
-```
-- requestContext (RequestContext) - REQUIRED
-- testConfig (PreProdTestConfig) - REQUIRED - Test configuration
-```
-
-Response: - testResults (PreProdTestResults) - REQUIRED - Test execution results
 
 ## AWS Transform Agent Registry External API Specification
 
@@ -4479,14 +4526,7 @@ Output schema
 
 # Reference
 
-- [🚧 WIP] AWS Transform Agent Developer Guide
-- [WIP][External][Confidential] AWS Transform Agent Developer Guide
-
 Agent Builder Base Agent SDK readme https://github.com/awslabs/agent-builder-toolkit-aws-transform/blob/main/packages/sdk/README.md
-
-AWS Transform integration with Genesis
-
-- Partner Engagement for Q Transform Platform
 
 | Roles | Used by | Purpose |
 | --- | --- | --- |

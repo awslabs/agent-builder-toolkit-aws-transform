@@ -11,6 +11,8 @@ from agent_builder_sdk.agentic_framework.client_factory import (
     get_streaming_agentic_api_client,
 )
 
+STAGE = "test-stage"
+
 
 @mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
 def test_create_agentic_api_client_with_endpoint_url(mock_boto_client):
@@ -28,23 +30,63 @@ def test_create_agentic_api_client_with_endpoint_url(mock_boto_client):
     assert call_args[1]["region_name"] == "us-west-2"
 
 
+def _timeouts(mock_boto_client: mock.Mock) -> tuple[int, int]:
+    config = mock_boto_client.call_args[1]["config"]
+    return config.connect_timeout, config.read_timeout
+
+
+@mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
+def test_create_agentic_api_client_timeouts(mock_boto_client: mock.Mock) -> None:
+    """Timeouts default to 5 s connect and 30 s read, and are positional after max_retries."""
+    create_agentic_api_client(endpoint_url="https://test-endpoint.com")
+    assert _timeouts(mock_boto_client) == (5, 30)
+
+    create_agentic_api_client(None, "us-west-2", "https://test-endpoint.com", 3, 2, 90)
+    assert _timeouts(mock_boto_client) == (2, 90)
+
+    create_agentic_api_client(endpoint_url="https://test-endpoint.com", read_timeout=90)
+    assert _timeouts(mock_boto_client) == (5, 90)
+
+
+@mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
+def test_create_agentic_api_client_deprecated_timeout(mock_boto_client: mock.Mock) -> None:
+    """The deprecated keyword timeout still sets both timeouts, with a warning."""
+    with pytest.warns(DeprecationWarning, match="timeout is deprecated") as warned:
+        create_agentic_api_client(endpoint_url="https://test-endpoint.com", timeout=60)
+
+    assert _timeouts(mock_boto_client) == (60, 60)
+    assert warned[0].filename == __file__
+
+
+@pytest.mark.parametrize("explicit", [{"connect_timeout": 5}, {"read_timeout": 30}])
+@mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
+def test_create_agentic_api_client_rejects_timeout_with_new_timeouts(
+    mock_boto_client: mock.Mock, explicit: dict[str, int]
+) -> None:
+    """The deprecated timeout cannot silently override a timeout the caller also passed."""
+    with pytest.raises(ValueError, match="cannot be combined"):
+        create_agentic_api_client(endpoint_url="https://test-endpoint.com", timeout=60, **explicit)
+
+    mock_boto_client.assert_not_called()
+
+
 @mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
 def test_create_agentic_api_client_with_stage_region(mock_boto_client):
     """Test client creation with stage and region."""
     mock_client = mock.Mock()
     mock_boto_client.return_value = mock_client
 
-    result = create_agentic_api_client(stage="alpha-intg", region="us-west-2")
+    result = create_agentic_api_client(stage=STAGE, region="us-west-2")
 
     assert result == mock_client
     mock_boto_client.assert_called_once()
     call_args = mock_boto_client.call_args
     assert (
-        call_args[1]["endpoint_url"] == "https://pdx.alpha-intg.agenticapi.elastic-gumby.ai.aws.dev"
+        call_args[1]["endpoint_url"] == f"https://pdx.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
     )
 
 
-@mock.patch.dict("os.environ", {"STAGE": "gamma", "AWS_REGION": "us-east-1"}, clear=True)
+@mock.patch.dict("os.environ", {"STAGE": STAGE, "AWS_REGION": "us-east-1"}, clear=True)
 @mock.patch("agent_builder_sdk.agentic_framework.client_factory.boto3.client")
 def test_create_agentic_api_client_from_env(mock_boto_client):
     """Test client creation using environment variables."""
@@ -56,7 +98,7 @@ def test_create_agentic_api_client_from_env(mock_boto_client):
     assert result == mock_client
     mock_boto_client.assert_called_once()
     call_args = mock_boto_client.call_args
-    assert call_args[1]["endpoint_url"] == "https://iad.gamma.agenticapi.elastic-gumby.ai.aws.dev"
+    assert call_args[1]["endpoint_url"] == f"https://iad.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
 
 
 @mock.patch.dict("os.environ", {"QT_AGENTIC_API_ENDPOINT": "https://env-endpoint.com"})
@@ -146,13 +188,13 @@ def test_create_streaming_agentic_api_client_with_stage_region(mock_boto_client)
     mock_client = mock.Mock()
     mock_boto_client.return_value = mock_client
 
-    result = create_streaming_agentic_api_client(stage="alpha-intg", region="us-west-2")
+    result = create_streaming_agentic_api_client(stage=STAGE, region="us-west-2")
 
     assert result == mock_client
     call_args = mock_boto_client.call_args
     assert call_args[1]["service_name"] == "transformagentsstreamingservice"
     assert (
-        call_args[1]["endpoint_url"] == "https://pdx.alpha-intg.agenticapi.elastic-gumby.ai.aws.dev"
+        call_args[1]["endpoint_url"] == f"https://pdx.{STAGE}.agenticapi.elastic-gumby.ai.aws.dev"
     )
 
 
