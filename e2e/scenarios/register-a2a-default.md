@@ -163,8 +163,7 @@ the check failed. Do not deregister or delete anything.
 Expected: each tool's JSON text holds `_warnings` with one line that says `a2aSupported` was
 missing and defaulted to true; then `success: true`, version 1.0.0 `ACTIVE`, and `a2aSupported`
 `true` in the published agent card. The runner's account check reads jobOrchestrator and the chat
-UI label from the raw registry reply: the SDK's service model has neither field in the
-`GetAgentVersion` output, so the parsed reply does not show them.
+UI label from the registry's reply.
 
 ## 5. Use it in AWS Transform
 
