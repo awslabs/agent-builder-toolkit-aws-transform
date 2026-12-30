@@ -139,7 +139,7 @@ def agent_factory(mcp_client, storage_dir):
 - `excluded_mcp_tool_names` filters MCP tools only. An MCP tool named in either set is left off.
 - `excluded_tool_names` also removes the tools that `enable_platform_skills=True` adds: `read_platform_skill_file`, `render_a2ui_surface` and `suggest_replies`. The packaged skills still tell the model to use them. With that flag, the factory logs a warning when either set removes a tool that the platform contract needs, such as `put_job_plan`, and nothing else provides it.
 - Tools that a plugin registers are not filtered by `excluded_tool_names`. The `skills` tool of `enable_skills=True` or `enable_platform_skills=True` comes from a plugin, so `excluded_tool_names` does not remove it.
-- A plugin's `@tool` method replaces a factory, custom or MCP tool of the same name without an error. A duplicate name in `custom_tools` raises `ValueError`.
+- A plugin's `@tool` method replaces a factory, custom or MCP tool of the same name without an error. A duplicate name in `custom_tools` raises `ValueError`. To replace a default tool such as `memory`, use a plugin: `excluded_tool_names={"memory"}` also drops a custom tool of that name.
 - Strands rejects two plugins with the same name, so do not pass an `AgentSkills` plugin together with `enable_skills=True` or `enable_platform_skills=True`.
 
 ## Building a subagent
