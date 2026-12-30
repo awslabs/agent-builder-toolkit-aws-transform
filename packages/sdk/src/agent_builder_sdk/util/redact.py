@@ -1,9 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Remove credentials from text before it reaches the model or a log.
+"""Remove credentials from ``python_repl`` output and from logs. Results of other tools are not redacted:
+a tool that can return a credential calls ``scrub`` itself.
 
-- ``scrub``: AWS access key ids, secret-named values (JSON, env file, INI and YAML forms) and any exact
-  secret values the caller passes.
+- ``scrub``: AWS access key ids, bearer tokens, PEM private keys, secret-named values (JSON, env file, INI and YAML forms)
+  and any exact secret values the caller passes.
 - ``scrub_transfer_error``: the signature and token of presigned URLs and raw S3 error replies.
   Other text is kept, so it is safe on every log record.
 - ``redact_botocore_credential_logs``: log filters that blank signing headers, request tokens and
@@ -25,9 +26,17 @@ _MIN_SECRET_LEN = 8
 # SecretKey, SessionToken, db_password. ponytail: name-based, so a secret under another name gets through
 # unless the caller passes its value to scrub().
 _SECRET_NAME = (
-    r"[a-z0-9_-]*?(?:client[_-]?secret|api[_-]?secret|api[_-]?key"
-    r"|secret[_-]?(?:access[_-]?)?key|session[_-]?token|auth(?:orization|z)[_-]?token|password)"
+    r"[a-z0-9_-]*?(?:client[_-]?secret|api[_-]?secret|api[_-]?key|private[_-]?key"
+    r"|secret[_-]?(?:access[_-]?)?key|(?:session|access|refresh|auth(?:orization|z)|(?<![a-z0-9])id|(?-i:Id))[_-]?token|password)"
 )
+# "token" counts only as the whole name, so nextToken and max_token are kept, and in text only with a
+# value that has a digit or is long: not a word, a call or an attribute (token = response.next_token).
+_KEY = (
+    rf"(?:{_SECRET_NAME}|token(?=\\*[\"']?\s*[:=]\s*b?\\*[\"']?"
+    r"(?:[^\s\"'(\[]*[0-9]|[^\s\"'(\[.]{20,}+(?![(\[.]))))"
+)
+# One word of an Authorization header, with the escaped slash of JSON.
+_BEARER_CHAR = r"(?:[^\s\"'\\,;<>(){}\[\]]|\\/)"
 
 
 def _line_start(group: str) -> str:
@@ -78,23 +87,35 @@ def _value(line: str, quoted: str, kept: str, end: str = "") -> str:
 _CREDENTIAL_RE = re.compile(
     # An AWS access key id, upper case only.
     r"(?-i:\b(?:AKIA|ASIA)[0-9A-Z]{16}\b)"
+    # Authorization: Bearer <token>. A word with no digit is prose ("bearer authentication"), unless it
+    # is long and in mixed case.
+    rf"|\bBearer[ \t]+(?={_BEARER_CHAR}*[0-9]|(?-i:(?=\S{{20}})\S[^\sA-Z]*[A-Z]))"
+    rf"{_BEARER_CHAR}{{{_MIN_SECRET_LEN},}}"
     # JSON or a Python dict: "password": "value", also in a JSON string or a repr.
-    rf"|(?<!\\)\\*[\"']{_SECRET_NAME}\\*[\"']\s*:\s*{_quoted('json')}"
+    rf"|(?<!\\)\\*[\"']{_KEY}\\*[\"']\s*:\s*{_quoted('json')}"
     # Env file: API_KEY=value at the start of a line, so an indented keyword argument
     # (password=form.get(...)) is kept.
-    rf"|{_line_start('env_line')}(?:export[ \t]+)?{_SECRET_NAME}="
+    rf"|{_line_start('env_line')}(?:export[ \t]+)?{_KEY}="
     rf"{_value('env_line', _quoted('env'), _NOT_CODE + _NOT_SHELL_REF)}"
     # INI (the AWS credentials file): aws_secret_access_key = value. An unquoted value is one word
     # that ends the line or stands before a comment.
-    rf"|{_line_start('ini_line')}[ \t]*{_SECRET_NAME}[ \t]+=[ \t]+"
+    rf"|{_line_start('ini_line')}[ \t]*{_KEY}[ \t]+=[ \t]+"
     rf"{_value('ini_line', _quoted('ini'), _NOT_CODE, _LINE_END)}"
     # The repr of boto3 credentials: Credentials(access_key=..., secret_key='...', token='...').
     rf"|(?:(?<=\()|(?<=, ))(?:secret_key|token)={_quoted('repr')}"
     # YAML: password: value, also as a list item. An unquoted value is as in INI, so prose such as
     # "password: is required here" is kept. So is structure and typing: {secret}, Optional[str].
-    rf"|{_line_start('yaml_line')}[ \t]*(?:-[ \t]+)?{_SECRET_NAME}:[ \t]+"
+    rf"|{_line_start('yaml_line')}[ \t]*(?:-[ \t]+)?{_KEY}:[ \t]+"
     rf"{_value('yaml_line', _quoted('yaml', doubled=True), _NOT_STRUCTURE + _NOT_CODE + _NOT_SHELL_REF, _LINE_END)}",
     re.IGNORECASE | re.MULTILINE,
+)
+
+
+# A private key, also with literal "\\n" line ends. With no END line, only its base64 lines go.
+_PEM_LABEL = r"[A-Z ]{0,40}PRIVATE KEY-----"
+_PEM_RE = re.compile(
+    rf"-----BEGIN {_PEM_LABEL}(?:(?:(?!-----BEGIN)[\w+/=\s\\:,.-])*?-----END {_PEM_LABEL}"
+    r"|(?:\s|\\[nr]|[A-Za-z0-9+/=]{16,}+)*)"
 )
 
 
@@ -104,6 +125,8 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     shorter one is removed whole."""
     for secret in sorted((s for s in secrets if s and len(s) >= _MIN_SECRET_LEN), key=len, reverse=True):
         text = text.replace(secret, REDACTED)
+    # Before the named values: PRIVATE_KEY= takes only the first line.
+    text = _PEM_RE.sub(REDACTED, text)
     return _CREDENTIAL_RE.sub(REDACTED, text)
 
 
@@ -111,13 +134,13 @@ def env_secrets(environ: Optional[Any] = None) -> Set[str]:
     """Return the values of environment variables whose names say they hold a secret
     (AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, ..._API_KEY, ..._PASSWORD)."""
     environ = os.environ if environ is None else environ
-    return {value for name, value in environ.items() if re.fullmatch(_SECRET_NAME, name, re.IGNORECASE)}
+    return {value for name, value in environ.items() if re.fullmatch(rf"{_SECRET_NAME}|token", name, re.IGNORECASE)}
 
 
-# A presigned URL is a bearer credential: every X-Amz-* query value goes, and the Signature of the
-# older S3 and CloudFront form.
+# A presigned URL is a bearer credential: its signature, tokens and key id go, and the Signature of the
+# older S3 and CloudFront form. X-Amz-Date and X-Amz-Expires stay, to debug "Request has expired".
 _SIGNED_PARAM_RE = re.compile(
-    r"(X-Amz-[A-Za-z-]{1,64}=|(?-i:[?&]Signature=))[^&\s\"'<>()\[\],\\]+", re.IGNORECASE
+    r"(X-Amz-(?:Signature|Credential|(?:Security|S3session)-Token)=|(?-i:[?&]Signature=))[^&\s\"'<>()\[\],\\]+", re.IGNORECASE
 )
 # The SDK keeps an S3 reply it cannot classify as "Unexpected <status> S3 error: <reply>". S3 can
 # echo the signature details or the session token in it.

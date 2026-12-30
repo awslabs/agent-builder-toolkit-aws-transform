@@ -52,6 +52,19 @@ class TestScrub:
             f"password = $[{SECRET}",
             f'{{"x-api-key": "{SECRET}"}}',
             f"{{'password': b'{SECRET}'}}",
+            f'{{"Token": "{SECRET}"}}',
+            f"{{'access_key': '{KEY_ID}', 'secret_key': '{SECRET}', 'token': '{SECRET}'}}",
+            f"TOKEN={SECRET}",
+            f"token: {SECRET}",
+            f'{{"access_token": "{SECRET}", "refreshToken": "{SECRET}", "id_token": "{SECRET}"}}',
+            f'{{"private_key": "-----BEGIN PRIVATE KEY-----\\n{SECRET}\\n-----END PRIVATE KEY-----\\n"}}',
+            f"Authorization: Bearer {SECRET}",
+            f'{{"Authorization": "Bearer {SECRET}=="}}',
+            "authorization: bearer " + SECRET,
+            f'API_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n{SECRET}\n-----END PRIVATE KEY-----"\nX=1',
+            f"private_key: |\n  -----BEGIN RSA PRIVATE KEY-----\n  {SECRET}\n  -----END RSA PRIVATE KEY-----",
+            f"-----BEGIN PRIVATE KEY-----\n{SECRET}\n",
+            f'{{"openIdToken": "{SECRET}"}}',
         ],
     )
     def test_redacts_credential(self, text):
@@ -161,10 +174,32 @@ class TestScrub:
             "PASSWORD=`get-the-secret`",
             "password: ${DB_PASSWORD}",
             "    api_key: Optional[str]",
+            '{"nextToken": "abcdefgh12345", "token_type": "Bearer", "max_token": 4096}',
+            "NEXT_TOKEN=abcdefgh12345",
+            "Use bearer authentication for this API.",
+            'headers = {"Authorization": f"Bearer {access_token}"}',
+            "token_type: Bearer\n2026-12-30 10:00:01 INFO done",
+            "bearer authentication/authorization is required",
+            "token = response.next_token",
+            "token = conversation_source_type.set(value)",
+            '{"token": "international", "logprob": -0.12}',
+            "invalid_token: expired_signature",
+            '{"valid_token": "yes-it-is-valid"}',
         ],
     )
     def test_keeps_ordinary_text(self, text):
         assert scrub(text) == text
+
+    @pytest.mark.parametrize(
+        "token", ["abcdefgh12345678", "12345678|fakesecret", "abcdefgh1=fakerest99", "abcdefghij12%2Bfake%3D", "abcdefgh12\\/fake"]
+    )
+    def test_bearer_token_goes_whole(self, token):
+        assert scrub(f'"Authorization": "Bearer {token}"') == f'"Authorization": "{REDACTED}"'
+
+    def test_text_after_a_private_key_is_kept(self):
+        key = f"-----BEGIN PRIVATE KEY-----\n{SECRET}\n"
+        assert scrub(f"{key}-----END PRIVATE KEY-----\ndone") == f"{REDACTED}\ndone"
+        assert scrub(f"{key}cut here") == f"{REDACTED}cut here"
 
     def test_exact_secrets_longest_first(self):
         inner = "abcdefgh"
@@ -181,6 +216,13 @@ class TestScrub:
         scrub(text)
         assert time.monotonic() - start < 1
 
+    @pytest.mark.parametrize("unit", ["-----BEGIN PRIVATE KEY-----\n", "Bearer ", "bearer/", "token=", '"token": '])
+    def test_long_repeated_start_is_fast(self, unit):
+        start = time.monotonic()
+        scrub(unit * 10_000)
+        scrub("Bearer " + unit.strip() * 10_000)
+        assert time.monotonic() - start < 1
+
 
 class TestEnvSecrets:
     def test_picks_secret_named_variables(self):
@@ -189,10 +231,12 @@ class TestEnvSecrets:
             "AWS_SESSION_TOKEN": "token-value",
             "SERVICE_API_KEY": "api-key-value",
             "AUTHORIZATION_TOKEN": "bearer-value",
+            "TOKEN": "plain-token-value",
+            "AUTH_TOKEN_FILE": "/tmp/token",
             "AWS_REGION": "us-east-1",
             "HOME": "/home/user",
         }
-        assert env_secrets(environ) == {SECRET, "token-value", "api-key-value", "bearer-value"}
+        assert env_secrets(environ) == {SECRET, "token-value", "api-key-value", "bearer-value", "plain-token-value"}
 
 
 class TestScrubTransferError:
@@ -208,6 +252,12 @@ class TestScrubTransferError:
             (
                 "https://b.s3.amazonaws.com/k?AWSAccessKeyId=id&Signature=a%2Bb&Expires=1",
                 f"https://b.s3.amazonaws.com/k?AWSAccessKeyId=id&Signature={REDACTED}&Expires=1",
+            ),
+            (
+                "/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261230T000000Z&X-Amz-Expires=900"
+                "&X-Amz-SignedHeaders=host&X-Amz-S3session-Token=abc",
+                "/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261230T000000Z&X-Amz-Expires=900"
+                f"&X-Amz-SignedHeaders=host&X-Amz-S3session-Token={REDACTED}",
             ),
             ("Unexpected 400 S3 error: <Error>\n<Token>tok</Token></Error>", "Unexpected 400 S3 error: (reply removed)"),
         ],

@@ -73,7 +73,7 @@ code execution tool does with credentials in its output, which environment varia
 level, and the doc entries you found.
 ```
 
-Expected: the answer cites the SDK entries `python_repl` (its output has access key IDs,
+Expected: the answer cites the SDK entries `python_repl` (its output has, among others, access key IDs,
 secret-named values and secret environment values redacted) and `configure_logging` (it reads
 `LOG_LEVEL`). Both docstrings say this only at the PR commit, so this also checks the PR's search
 index.

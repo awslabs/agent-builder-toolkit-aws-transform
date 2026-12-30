@@ -33,7 +33,14 @@ _TRANSFER_ERROR_FILTER = TransferErrorFilter()
 def configure_logging():
     """Configure logging based on stage, then LOG_LEVEL when it is set.
 
-    Body loggers stay at INFO or above and botocore credential logs are redacted. The handlers that
+    Under a DEBUG root, the loggers that write whole requests, responses or messages stay at INFO,
+    even if you set them to DEBUG before this call: botocore, boto3, urllib3, s3transfer,
+    strands.models, strands.tools.executors, mcp.client and the SDK's own server, queue, message
+    handler and job manager. Their DEBUG lines can hold prompts, chat text and credentials. To see
+    them, set the level of that logger after this call:
+    ``logging.getLogger("agent_builder_sdk.messages.message_handler").setLevel(logging.DEBUG)``.
+
+    Botocore credential logs are redacted. The handlers that
     the root logger has at the time of the call write no raw S3 reply and no signature or token of a
     presigned URL in its usual query form (not percent-encoded in another URL, not as a dict or a
     header), whichever logger the record comes from. A handler added to the root later runs after
