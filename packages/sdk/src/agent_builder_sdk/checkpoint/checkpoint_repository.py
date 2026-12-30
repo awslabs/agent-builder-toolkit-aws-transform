@@ -307,14 +307,20 @@ class CheckpointRepository:
             files: list[Path] = []
             empty_dirs: list[Path] = []
             input_bytes = 0
+            skipped = 0
+            # The agent can write to the tree while it is zipped. A path that is gone when
+            # it is read (for example a temporary file renamed over its target) is skipped.
             for file_path in source.rglob("*"):
-                if file_path.is_file():
-                    files.append(file_path)
-                    input_bytes += file_path.stat().st_size
-                elif file_path.is_dir() and not any(file_path.iterdir()):
-                    # Only add empty directories (non-empty ones are implicitly
-                    # created by their files).
-                    empty_dirs.append(file_path)
+                try:
+                    if file_path.is_file():
+                        input_bytes += file_path.stat().st_size
+                        files.append(file_path)
+                    elif file_path.is_dir() and not any(file_path.iterdir()):
+                        # Only add empty directories (non-empty ones are implicitly
+                        # created by their files).
+                        empty_dirs.append(file_path)
+                except (FileNotFoundError, NotADirectoryError):
+                    skipped += 1
 
             if not files:
                 logger.warning(
@@ -326,14 +332,26 @@ class CheckpointRepository:
             zip_buffer = BytesIO()
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 for file_path in files:
-                    zip_file.write(file_path, file_path.relative_to(source))
+                    try:
+                        zip_file.write(file_path, file_path.relative_to(source))
+                    except (FileNotFoundError, NotADirectoryError):
+                        skipped += 1
+                # Read from the zip: a file replaced by a directory is stored as a directory.
+                written = sum(not entry.is_dir() for entry in zip_file.infolist())
                 for dir_path in empty_dirs:
                     zip_file.writestr(str(dir_path.relative_to(source)) + "/", "")
+            if not written:
+                # Restoring an empty zip would clear the folder, so keep the last checkpoint.
+                logger.warning(
+                    f"All {len(files)} files were gone before they were zipped, "
+                    f"skipping checkpoint: {source_path}"
+                )
+                return None
             zip_content = zip_buffer.getvalue()
             size_kb = len(zip_content) / 1024
             logger.info(
                 f"Created checkpoint ZIP from directory: {size_kb:.2f} KB "
-                f"(input: {input_bytes / 1024:.2f} KB, {len(files)} files, "
+                f"(input: {input_bytes / 1024:.2f} KB, {written} files, {skipped} skipped, "
                 f"wall: {time.perf_counter() - wall_start:.3f}s, "
                 f"cpu: {time.thread_time() - cpu_start:.3f}s)"
             )

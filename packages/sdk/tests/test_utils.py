@@ -40,6 +40,8 @@ from agent_builder_sdk.utils import (
     write_content_to_file,
 )
 
+TEST_STAGE = "test-stage"
+
 
 def test_get_prompt():
     """Test that get_prompt reads the system prompt file correctly."""
@@ -202,10 +204,10 @@ class TestTransformEndpointConfig:
                 "https://iad.prod.agenticapi.elastic-gumby.ai.aws.dev",
             ),
             (
-                "gamma",
+                TEST_STAGE,
                 "eu-central-1",
                 "agenticapi",
-                "https://fra.gamma.agenticapi.elastic-gumby.ai.aws.dev",
+                f"https://fra.{TEST_STAGE}.agenticapi.elastic-gumby.ai.aws.dev",
             ),
             # GovCloud endpoints must resolve under the separate us-gov child zone; the commercial
             # apex has no DNS record for them in the gov partition. Matches the Agentic API
@@ -232,7 +234,7 @@ class TestTransformEndpointConfig:
         "stage,region,expected_url",
         [
             ("prod", "us-east-1", "https://transform-agents.us-east-1.api.aws"),
-            ("gamma", "eu-central-1", "https://transform-agents-gamma.eu-central-1.api.aws"),
+            (TEST_STAGE, "eu-central-1", f"https://transform-agents-{TEST_STAGE}.eu-central-1.api.aws"),
         ],
     )
     def test_create_external_agenticapi_endpoint_url(self, stage, region, expected_url):
