@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-builder-types-aws-transform"
-version = "1.1.0"
-description = "Type stubs for boto3 TransformAgenticService client"
+version = "1.2.0"
+description = "Type stubs for the AWS Transform Agentic service boto3 client"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "AWS Transform Team" }]
@@ -22,6 +22,7 @@ classifiers = [
 ]
 dependencies = [
     "boto3>=1.28",
+    "typing-extensions>=4.1; python_version < '3.12'",
 ]
 
 [tool.setuptools.packages.find]
