@@ -701,6 +701,19 @@ export AWS_REGION=us-east-1
 export STAGE=prod
 ```
 
+`configure_logging()` logs at INFO when `STAGE` is `prod` or not set, and at DEBUG otherwise; `LOG_LEVEL` overrides this. Even at DEBUG, the loggers that write whole requests, responses or messages stay at INFO: `botocore`, `boto3`, `urllib3`, `s3transfer`, `strands.models`, `strands.tools.executors`, `mcp.client` and the SDK's own server, queue, message handler and job manager. Their DEBUG lines can hold prompts, chat text and credentials. To debug one of them, set the level of that logger after the call:
+
+```python
+import logging
+
+from agent_builder_sdk.logging_config import configure_logging
+
+configure_logging()
+logging.getLogger("agent_builder_sdk.messages.message_handler").setLevel(logging.DEBUG)
+```
+
+The SDK redacts credentials in the output of its `python_repl` tool, not in the results of your own tools or MCP tools. In a tool that can return a credential, pass the text through `agent_builder_sdk.util.redact.scrub()`.
+
 - Domain agent can be invoked locally as a Docker container
 - Workspace Id and job Id can be passed into the agent through environment variable or invocations message or send message A2A message.
 - Agents can use the API key to access the agentic API through the MCP server (AWS Transform primitives)
