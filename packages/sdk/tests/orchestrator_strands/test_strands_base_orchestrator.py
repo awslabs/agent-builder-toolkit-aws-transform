@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the BaseOrchestrator class."""
 
+from contextvars import ContextVar
+from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
+from botocore.config import Config as BotocoreConfig
 from strands.models import CacheConfig
+from strands.models.bedrock import DEFAULT_READ_TIMEOUT
 from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands.types import PaginatedList
 
@@ -30,6 +34,8 @@ from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider imp
 from agent_builder_sdk.orchestrator_strands.hooks.memory_hook_provider import (
     MemoryHookProvider,
 )
+
+_caller_var: ContextVar[str] = ContextVar("caller_var", default="unset")
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +70,7 @@ def test_streaming_policy_persists_to_chat(async_orchestrator):
 def test_initialization_defaults(orchestrator):
     """Test orchestrator initialization with default parameters."""
     assert orchestrator.system_prompt == "Test prompt"
-    assert orchestrator.model_id == "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    assert orchestrator.model_id == "anthropic.claude-sonnet-5-5"
     assert orchestrator.region_name == "us-east-1"
     assert orchestrator.custom_tools == []
     assert hasattr(orchestrator, "model")
@@ -266,6 +272,26 @@ def test_invoke_with_source_different_source_types(orchestrator):
             CURRENT_SOURCE_TYPE_KEY, MessageSourceType.NOTIFICATION
         )
         orchestrator.state.set.assert_any_call(CURRENT_SOURCE_ID_KEY, "SYSTEM")
+
+
+def test_invoke_with_source_runs_the_turn_in_the_callers_context(
+    orchestrator: BaseOrchestrator,
+) -> None:
+    orchestrator.state = Mock()
+    seen: list[str] = []
+
+    async def invoke(*args: Any, **kwargs: Any) -> Mock:
+        seen.append(_caller_var.get())
+        return Mock(message="Test response")
+
+    token = _caller_var.set("caller")
+    try:
+        with patch.object(orchestrator, "invoke_async", side_effect=invoke):
+            orchestrator.invoke_with_source("test message", "test-source", MessageSourceType.USER)
+    finally:
+        _caller_var.reset(token)
+
+    assert seen == ["caller"]
 
 
 async def test_invoke_with_source_async_enters_mcp_client_context(mock_model):
@@ -987,13 +1013,32 @@ def test_initialize_bedrock_model_default_credentials(mock_factory, mock_model):
 
     # Verify factory was called with default parameters
     mock_factory.assert_called_once_with(
-        model_id="anthropic.claude-sonnet-4-5-20250929-v1:0",
+        model_id="anthropic.claude-sonnet-5-5",
         region_name="us-east-1",
         guardrail_id=None,
         guardrail_version=None,
         boto_client_config=None,
     )
     assert orchestrator.model == mock_model
+
+
+def test_boto_client_config_keeps_strands_default_read_timeout(
+    patch_create_with_shared_capacity_role: Mock,
+) -> None:
+    """A caller Config that leaves read_timeout unset keeps the Strands default, not botocore's."""
+
+    def forwarded_config() -> BotocoreConfig:
+        return patch_create_with_shared_capacity_role.call_args.kwargs["boto_client_config"]
+
+    retries_only = BotocoreConfig(retries={"mode": "adaptive"})
+    BaseOrchestrator(system_prompt="Test prompt", boto_client_config=retries_only)
+    assert forwarded_config().read_timeout == DEFAULT_READ_TIMEOUT
+    assert forwarded_config().retries == {"mode": "adaptive"}
+
+    BaseOrchestrator(
+        system_prompt="Test prompt", boto_client_config=BotocoreConfig(read_timeout=300)
+    )
+    assert forwarded_config().read_timeout == 300
 
 
 class TestBaseOrchestratorIntegration:
