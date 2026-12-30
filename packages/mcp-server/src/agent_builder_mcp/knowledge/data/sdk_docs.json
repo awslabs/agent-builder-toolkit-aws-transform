@@ -2249,7 +2249,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/logging_config.py",
     "module": "agent_builder_sdk.logging_config",
-    "docstring": "Configure logging based on stage, then LOG_LEVEL when it is set.\n\nBody loggers stay at INFO or above, botocore credential logs are redacted and failed artifact\ntransfers are logged with no presigned URL or raw S3 reply.",
+    "docstring": "Configure logging based on stage, then LOG_LEVEL when it is set.\n\nBody loggers stay at INFO or above and botocore credential logs are redacted. The handlers that\nthe root logger has at the time of the call write no presigned URL signature or token and no raw\nS3 reply, whichever logger the record comes from. A handler added to the root later runs after\nthese and gets the record they redacted, unless their level skipped it: call this again to cover\nit. A handler on another logger is not covered.",
     "signature": "configure_logging()",
     "description": ""
   },
@@ -5009,7 +5009,7 @@
     "kind": "class",
     "file": "agent_builder_sdk/util/redact.py",
     "module": "agent_builder_sdk.util.redact",
-    "docstring": "Log filter that applies ``scrub_transfer_error`` to the message and the exception text.",
+    "docstring": "Log filter that applies ``scrub_transfer_error`` to the message and the exception text. A\nrecord with nothing to remove is not changed.",
     "signature": "TransferErrorFilter()",
     "description": "Extends: logging.Filter\n\nMethods:\n  filter(record: logging.LogRecord) -> bool"
   },
@@ -5053,7 +5053,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/util/redact.py",
     "module": "agent_builder_sdk.util.redact",
-    "docstring": "Return the text of a failed artifact transfer with no URL, ``X-Amz-*`` value, raw S3 reply\nor credential left in it.",
+    "docstring": "Return ``text`` with no signature or token of a presigned URL and no raw S3 reply. All other\ntext is kept, ordinary URLs too.",
     "signature": "scrub_transfer_error(text: str) -> str",
     "description": "Parameters:\n  text: str (required)"
   },

@@ -3,6 +3,7 @@
 """Tests for credential redaction."""
 
 import logging
+import sys
 import time
 
 import pytest
@@ -46,6 +47,8 @@ class TestScrub:
             f"ATX_AUTHZ_TOKEN={SECRET}",
             f"password = Pa({SECRET}",
             f"password = $[{SECRET}",
+            f'{{"x-api-key": "{SECRET}"}}',
+            f"{{'password': b'{SECRET}'}}",
         ],
     )
     def test_redacts_credential(self, text):
@@ -53,6 +56,36 @@ class TestScrub:
         assert SECRET not in result
         assert KEY_ID not in result and TEMP_KEY_ID not in result
         assert REDACTED in result
+
+    @pytest.mark.parametrize("value", ["Sup3r$ecretPass", "Sup3rSecr$etPass", "Sup3rSecr(etPass", "Sup3rSecr#etPass"])
+    @pytest.mark.parametrize(
+        "form",
+        [
+            "PASSWORD={}",
+            "password = {}",
+            "  password = {}",
+            'password = "{}"',
+            "  password = '{}'",
+            "password = {} ; comment",
+            "password = {}\r",
+            "password: {}",
+            "  - password: {}",
+            "- password: '{}'",
+            "password: {} # comment",
+        ],
+    )
+    def test_removes_the_whole_value(self, form, value):
+        rest = form.split("{}")[1].strip("\"'")
+        result = scrub(f"a\n{form.format(value)}\nb")
+        assert result.startswith("a\n") and result.endswith(f"{REDACTED}{rest}\nb")
+        assert "Sup3r" not in result and "Pass" not in result
+
+    @pytest.mark.parametrize("text", ["PASSWORD=Sup3rSecr\"etPass", "password = Sup3rSecr'etPass"])
+    def test_quote_inside_an_unquoted_value_does_not_end_it(self, text):
+        assert scrub(text) == REDACTED
+
+    def test_value_in_a_repr_ends_at_the_closing_quote(self):
+        assert scrub(f"['API_KEY={SECRET}', 'x=1']") == f"['{REDACTED}', 'x=1']"
 
     def test_keeps_surrounding_text(self):
         text = f'{{"user": "alice", "password": "{SECRET}", "region": "us-west-2"}}'
@@ -81,6 +114,11 @@ class TestScrub:
             "password = form.get('password')",
             'password = os.environ["DB_PASSWORD"]',
             "password = get_password()",
+            "password=form.get('password')",
+            "PASSWORD=${DB_PASSWORD}",
+            "PASSWORD=$(get-the-secret)",
+            "password: ${DB_PASSWORD}",
+            "    api_key: Optional[str]",
         ],
     )
     def test_keeps_ordinary_text(self, text):
@@ -115,17 +153,43 @@ class TestEnvSecrets:
 
 
 class TestScrubTransferError:
-    def test_removes_url_amz_params_and_raw_reply(self):
-        url = "https://bucket.s3.amazonaws.com/key?X-Amz-Signature=abc&X-Amz-Security-Token=tok"
-        text = f"Artifact upload failed for {url}: Unexpected 400 S3 error: <Error><Token>tok</Token></Error>"
-        result = scrub_transfer_error(text)
-        assert result == "Artifact upload failed for (url removed): Unexpected 400 S3 error: (reply removed)"
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            (
+                "GET https://b.s3.amazonaws.com/k?a=1&X-Amz-Signature=abc&X-Amz-Security-Token=t%2Fk, retrying",
+                f"GET https://b.s3.amazonaws.com/k?a=1&X-Amz-Signature={REDACTED}"
+                f"&X-Amz-Security-Token={REDACTED}, retrying",
+            ),
+            ("(/k?x-amz-credential=abc/123) failed", f"(/k?x-amz-credential={REDACTED}) failed"),
+            (
+                "https://b.s3.amazonaws.com/k?AWSAccessKeyId=id&Signature=a%2Bb&Expires=1",
+                f"https://b.s3.amazonaws.com/k?AWSAccessKeyId=id&Signature={REDACTED}&Expires=1",
+            ),
+            ("Unexpected 400 S3 error: <Error>\n<Token>tok</Token></Error>", "Unexpected 400 S3 error: (reply removed)"),
+        ],
+    )
+    def test_removes_only_the_secret_and_only_once(self, text, expected):
+        assert scrub_transfer_error(text) == expected
+        assert scrub_transfer_error(expected) == expected
 
-    def test_removes_amz_param_without_url(self):
-        assert scrub_transfer_error("X-Amz-Credential=abc/123 failed") == "X-Amz-Credential=(removed) failed"
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "GET https://example.com/a?page=2&sort=x",
+            "S3 error: no such bucket",
+            "X-Amz-Date header is missing",
+            "Signature=(a: int) of f",
+            "password: hunter2hunter2",
+        ],
+    )
+    def test_keeps_ordinary_text(self, text):
+        assert scrub_transfer_error(text) == text
 
-    def test_scrubs_credentials(self):
-        assert KEY_ID not in scrub_transfer_error(f"denied for {KEY_ID}")
+    def test_repeated_name_is_fast(self):
+        start = time.monotonic()
+        scrub_transfer_error("X-Amz-A" * 30_000)
+        assert time.monotonic() - start < 1
 
 
 def _record(msg, args=(), exc_info=None):
@@ -136,24 +200,38 @@ class TestTransferErrorFilter:
     def test_scrubs_message_and_traceback(self):
         try:
             try:
-                url = "https://host/key?X-Amz-Signature=" + "sig"
-                raise ValueError(f"GET {url}")
+                raise ValueError("GET https://host/key?X-Amz-Signature=sig1")
             except ValueError as cause:
                 raise RuntimeError("Unexpected 403 S3 error: <Error>raw</Error>") from cause
         except RuntimeError:
-            import sys
-
-            record = _record("Error downloading %s", ("https://host/x?X-Amz-Signature=s",), sys.exc_info())
+            record = _record("Error at %s", ("https://host/x?X-Amz-Signature=sig2",), sys.exc_info())
         assert TransferErrorFilter().filter(record)
         text = logging.Formatter().format(record)
-        # Frame lines show this test's source code, so check the message and exception lines.
-        values = "\n".join(line for line in text.splitlines() if not line.startswith("  "))
-        assert "X-Amz-Signature=s" not in values and "sig" not in values and "raw" not in values
-        assert "ValueError: GET (url removed)" in values
-        assert "RuntimeError: Unexpected 403 S3 error: (reply removed)" in values
-        assert "Error downloading (url removed)" in text
+        assert "sig1" not in text and "sig2" not in text
+        assert f"Error at https://host/x?X-Amz-Signature={REDACTED}" in text
+        assert f"ValueError: GET https://host/key?X-Amz-Signature={REDACTED}" in text
+        assert "RuntimeError: Unexpected 403 S3 error: (reply removed)" in text
         assert "test_redact.py" in text  # frame lines are kept
         assert "The above exception was the direct cause" in text
+        assert record.exc_info is None  # no later handler can print the exception
+
+    def test_scrubs_traceback_text_that_another_handler_cached(self):
+        try:
+            raise ValueError("X-Amz-Signature=sig1")
+        except ValueError:
+            record = _record("failed", (), sys.exc_info())
+        logging.Formatter().format(record)
+        assert TransferErrorFilter().filter(record)
+        assert "sig1" not in logging.Formatter().format(record)
+
+    def test_keeps_exc_info_when_nothing_is_removed(self):
+        try:
+            raise ZeroDivisionError("x")
+        except ZeroDivisionError:
+            exc_info = sys.exc_info()
+        record = _record("failed", (), exc_info)
+        assert TransferErrorFilter().filter(record)
+        assert record.exc_info is exc_info and record.exc_text is None
 
     def test_bad_format_args_do_not_raise(self):
         record = _record("upload %s failed for %s", ("x",))

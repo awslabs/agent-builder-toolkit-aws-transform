@@ -6,6 +6,8 @@ import os
 import warnings
 from unittest import mock
 
+import pytest
+
 # Import once at module level and filter warnings
 warnings.filterwarnings(
     "ignore", category=FutureWarning, module="agent_builder_sdk.experimental"
@@ -116,14 +118,15 @@ print(f"Min: {min(data)}")
         assert result.count("<redacted>") == 3
 
     @mock.patch.dict(os.environ, {"SERVICE_API_KEY": "env-secret-value-456"})
-    def test_error_has_no_credentials(self):
+    @pytest.mark.parametrize("error", ["ValueError", "SyntaxError"])
+    def test_error_has_no_credentials(self, error):
         """Test that credentials in an error message are redacted."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             result = python_repl(
-                code="import os\nraise ValueError(os.environ['SERVICE_API_KEY'])"
+                code=f"import os\nraise {error}(os.environ['SERVICE_API_KEY'])"
             )
-        assert result.startswith("Error:")
+        assert "Error:" in result
         assert "env-secret-value-456" not in result
         assert "<redacted>" in result
 

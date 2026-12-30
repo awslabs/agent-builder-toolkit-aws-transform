@@ -97,7 +97,7 @@ def python_repl(
         return output
 
     except SyntaxError as e:
-        return f"SyntaxError: {e.msg} at line {e.lineno}"
+        return scrub(f"SyntaxError: {e.msg} at line {e.lineno}", secrets)
     except Exception as e:
         # Get the traceback but filter out the exec internals
         tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
