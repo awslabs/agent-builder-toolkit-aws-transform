@@ -4,6 +4,7 @@
 Unit tests for checkpoint manager.
 """
 
+import contextlib
 import errno
 import os
 import shutil
@@ -14,7 +15,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, Iterator
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -43,6 +44,29 @@ def checkpoint_repository(mock_artifact_store):
         return_value=mock_artifact_store,
     ):
         return CheckpointRepository("ws1", "job1", "agent1")
+
+
+def _refuse_swap(dest: Path) -> Any:
+    """Refuse to move a live entry of dest aside, so the restore extracts in place."""
+    real_replace = os.replace
+
+    def replace(src: Any, dst: Any) -> None:
+        if Path(src).parent == dest:
+            raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+        real_replace(src, dst)
+
+    return patch("agent_builder_sdk.checkpoint.checkpoint_repository.os.replace", replace)
+
+
+def _write_zip(path: Path, files: Dict[str, str]) -> str:
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, text in files.items():
+            zf.writestr(name, text)
+    return str(path)
+
+
+def _files(root: Path) -> Dict[str, str]:
+    return {str(p.relative_to(root)): p.read_text() for p in root.rglob("*") if p.is_file()}
 
 
 class DummyState(IAgentState):
@@ -410,10 +434,10 @@ class TestCreateCheckpointRepository:
         assert str(tmp_path) in warning and os.strerror(code) in warning
         assert "extracting over existing files" in warning
 
-    def test_in_place_restore_that_fails_partway_raises(
+    def test_in_place_restore_that_cannot_finish_changes_nothing(
         self, checkpoint_repository: CheckpointRepository, tmp_path: Path
     ) -> None:
-        """A failed in-place extract is raised; the files before the failure stay restored."""
+        """A target that cannot be replaced raises before the first live file changes."""
         dest = tmp_path / "dest"
         dest.mkdir()
         (dest / "aaa.json").write_text("old")
@@ -426,7 +450,7 @@ class TestCreateCheckpointRepository:
             zf.writestr("state.json", "restored")
 
         # File permissions do not stop uid 0, so the rename is refused by a patch and the
-        # extract fails on a name collision.
+        # restore fails on a name collision.
         with patch(
             "agent_builder_sdk.checkpoint.checkpoint_repository.os.replace",
             side_effect=OSError(errno.EACCES, os.strerror(errno.EACCES)),
@@ -434,7 +458,7 @@ class TestCreateCheckpointRepository:
             with pytest.raises(NotADirectoryError):
                 checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
 
-        assert (dest / "aaa.json").read_text() == "restored"
+        assert (dest / "aaa.json").read_text() == "old"
         assert (dest / "state.json").read_text() == "old"
         assert sorted(os.listdir(dest)) == ["aaa.json", "blocker", "state.json"]
 
@@ -727,10 +751,7 @@ class TestCreateCheckpointRepository:
         with zipfile.ZipFile(zip_path, "w") as zf:
             zf.writestr("new.txt", "new")
 
-        with patch(
-            "agent_builder_sdk.checkpoint.checkpoint_repository.os.replace",
-            side_effect=OSError(errno.EXDEV, "Invalid cross-device link"),
-        ):
+        with _refuse_swap(dest):
             checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
 
         assert stranded.read_text() == "stranded"
@@ -759,6 +780,168 @@ class TestCreateCheckpointRepository:
             checkpoint_repository._extract_zip_to_path(str(zip_path), str(dest))
 
         assert {p.name: p.read_text() for p in dest.iterdir()} == {"a.txt": "live"}
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="file permissions do not stop uid 0")
+    @pytest.mark.parametrize("read_only, extra", [("sub", {}), (".", {"m.txt": "checkpoint"})])
+    def test_in_place_restore_checks_every_target_first(
+        self,
+        checkpoint_repository: CheckpointRepository,
+        tmp_path: Path,
+        read_only: str,
+        extra: Dict[str, str],
+    ) -> None:
+        """Read-only content that differs, or a new file for a read-only directory."""
+        live = {"a.txt": "live a", "b.txt": "live b", "sub/s.txt": "live s"}
+        dest = tmp_path / "dest"
+        (dest / "sub").mkdir(parents=True)
+        for name, text in live.items():
+            (dest / name).write_text(text)
+        if read_only == "sub":
+            (dest / "sub/s.txt").chmod(0o444)
+        zip_path = _write_zip(tmp_path / "cp.zip", {**dict.fromkeys(live, "checkpoint"), **extra})
+
+        (dest / read_only).chmod(0o555)
+        try:
+            with pytest.raises(PermissionError):
+                checkpoint_repository._extract_zip_to_path(zip_path, str(dest))
+        finally:
+            (dest / read_only).chmod(0o755)
+
+        assert _files(dest) == live
+        assert not list(dest.rglob(".checkpoint-restore-*"))
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="file permissions do not stop uid 0")
+    def test_in_place_restore_skips_read_only_file_with_same_content(
+        self, checkpoint_repository: CheckpointRepository, tmp_path: Path
+    ) -> None:
+        """An unchanged read-only file does not stop the restore; a replaced one keeps its mode."""
+        dest = tmp_path / "dest"
+        (dest / "sub").mkdir(parents=True)
+        (dest / "a.txt").write_text("live")
+        (dest / "a.txt").chmod(0o400)
+        (dest / "sub/s.txt").write_text("same")
+        (dest / "sub/s.txt").chmod(0o444)
+        restored = {"a.txt": "checkpoint", "sub/s.txt": "same"}
+        zip_path = _write_zip(tmp_path / "cp.zip", restored)
+
+        (dest / "sub").chmod(0o555)
+        try:
+            checkpoint_repository._extract_zip_to_path(zip_path, str(dest))
+        finally:
+            (dest / "sub").chmod(0o755)
+
+        assert _files(dest) == restored
+        assert (dest / "a.txt").stat().st_mode & 0o777 == 0o400
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="file permissions do not stop uid 0")
+    def test_failed_overwrite_in_read_only_directory_is_undone(
+        self, checkpoint_repository: CheckpointRepository, tmp_path: Path
+    ) -> None:
+        """Where no file can be staged, a write that fails puts all old content back."""
+        live = {"a.txt": "live a", "b.txt": "live b"}
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        for name, text in live.items():
+            (dest / name).write_text(text)
+        zip_path = _write_zip(tmp_path / "cp.zip", dict.fromkeys(live, "checkpoint"))
+        real_open = open
+
+        def disk_full_after_4_bytes(path: Any, *args: Any, **kwargs: Any) -> Any:
+            file = real_open(path, *args, **kwargs)
+            if Path(path) != dest / "b.txt":
+                return file
+            real_write = file.write
+
+            def write(data: bytes) -> int:
+                if data != b"checkpoint":
+                    return real_write(data)
+                real_write(data[:4])
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+            wrapper = MagicMock(wraps=file)
+            wrapper.__enter__.return_value = wrapper
+            wrapper.__exit__.side_effect = lambda *exc: file.close()
+            wrapper.write.side_effect = write
+            return wrapper
+
+        dest.chmod(0o555)
+        try:
+            with patch("builtins.open", disk_full_after_4_bytes):
+                with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+                    checkpoint_repository._extract_zip_to_path(zip_path, str(dest))
+        finally:
+            dest.chmod(0o755)
+
+        assert _files(dest) == live
+
+    @pytest.mark.parametrize("name", ["link", "link/new.txt", "link/deep/new.txt"])
+    def test_in_place_restore_replaces_symlink(
+        self, checkpoint_repository: CheckpointRepository, tmp_path: Path, name: str
+    ) -> None:
+        """A live symlink is replaced as the swap does; nothing outside the folder changes."""
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        outside = tmp_path / "outside"
+        if name == "link":
+            outside.write_text("outside")
+        else:
+            outside.mkdir()
+        (dest / "link").symlink_to(outside)
+        zip_path = _write_zip(tmp_path / "cp.zip", {name: "checkpoint"})
+
+        with _refuse_swap(dest):
+            checkpoint_repository._extract_zip_to_path(zip_path, str(dest))
+
+        assert not (dest / "link").is_symlink()
+        assert _files(dest) == {name: "checkpoint"}
+        assert outside.read_text() == "outside" if name == "link" else not os.listdir(outside)
+
+    @pytest.mark.parametrize("in_place", [False, True])
+    def test_restore_places_no_entry_with_work_dir_prefix(
+        self, checkpoint_repository: CheckpointRepository, tmp_path: Path, in_place: bool
+    ) -> None:
+        """A checkpoint cannot plant a work dir that a later start would put back."""
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        (dest / "a.txt").write_text("live")
+        planted = {
+            ".checkpoint-restore-x/staged/a.txt": "planted",
+            "./.checkpoint-restore-x/backup/a.txt": "planted",
+        }
+        zip_path = _write_zip(tmp_path / "cp.zip", {"a.txt": "checkpoint", **planted})
+
+        with _refuse_swap(dest) if in_place else contextlib.nullcontext():
+            checkpoint_repository._extract_zip_to_path(zip_path, str(dest))
+
+        assert _files(dest) == {"a.txt": "checkpoint"}
+        assert os.listdir(dest) == ["a.txt"]
+
+    def test_failed_put_back_is_not_repeated_over_newer_files(
+        self,
+        checkpoint_repository: CheckpointRepository,
+        mock_artifact_store: Mock,
+        tmp_path: Path,
+    ) -> None:
+        """Start 1 cannot put a file back and the agent writes a new one: start 2 keeps that."""
+        work_dir = tmp_path / ".checkpoint-restore-killed"
+        backup = work_dir / "backup"
+        backup.mkdir(parents=True)
+        (work_dir / "staged").mkdir()
+        (backup / "a.txt").write_text("old")
+        checkpoint_repository.checkpoint_location = str(tmp_path)
+        mock_artifact_store.list_artifacts.side_effect = RuntimeError("no credentials yet")
+
+        with patch(
+            "agent_builder_sdk.checkpoint.checkpoint_repository.os.replace",
+            side_effect=OSError(errno.EIO, os.strerror(errno.EIO)),
+        ), patch("agent_builder_sdk.checkpoint.checkpoint_repository.logger") as mock_logger:
+            assert checkpoint_repository.restore_if_available() is False
+        (tmp_path / "a.txt").write_text("newer")
+        assert checkpoint_repository.restore_if_available() is False
+
+        assert (tmp_path / "a.txt").read_text() == "newer"
+        assert (backup / "a.txt").read_text() == "old"
+        assert str(backup) in mock_logger.error.call_args[0][0]
 
     @pytest.mark.parametrize("renames_before_kill", range(7))
     def test_restore_killed_during_swap_is_undone_at_next_start(
@@ -844,6 +1027,10 @@ class TestCreateCheckpointRepository:
         kept = tmp_path / ".checkpoint-restore-abc" / "backup"
         kept.mkdir(parents=True)
         (kept / "old.json").write_text("{}")
+        # left by an in-place restore that was killed
+        nested = tmp_path / "sub" / ".checkpoint-restore-def"
+        nested.mkdir(parents=True)
+        (nested / "new.json").write_text("{}")
 
         zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
 

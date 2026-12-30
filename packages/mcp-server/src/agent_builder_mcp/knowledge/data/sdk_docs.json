@@ -1057,7 +1057,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/checkpoint/checkpoint_repository.py",
     "module": "agent_builder_sdk.checkpoint.checkpoint_repository",
-    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, the checkpoint is\nextracted over the existing files and files that are not in it remain. If that\nextract fails partway, it raises and only some of the files are restored.",
+    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, the checkpoint is\nextracted over the existing files and files that are not in it remain. If one of\nthem cannot be written, it raises and changes none.",
     "signature": "restore_checkpoint(artifact_id: str, destination_path: Optional[str] = None) -> None"
   },
   {
