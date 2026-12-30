@@ -97,6 +97,8 @@ if __name__ == "__main__":
 - Decline PII information requests
 - Decline requests unrelated to transformation
 
+**Subagent discovery**: `create_default_orchestrator_with_subagent` and `create_default_async_orchestrator_with_subagent` add the `discover_subagents` tool. It reads the AWS Transform agent registry (`ListAgents`, then `GetAgentVersion` for each subagent) and returns the subagents that your account can use and that have an active version (50 at most), each with its `agent_id` and agent card. When the registry cannot be read, the tool returns a text that starts with `Error:` and does not raise. The agent's execution role needs `transform-agents:ListAgents` and `transform-agents:GetAgentVersion`.
+
 **Custom agent initialization**: Extend `AgentRuntimeServer` and override `_get_agent_params` to pass additional arguments to your factory. See `_get_agent_params` in `agent_runtime_server.py` for the defaults.
 
 ## Building a subagent

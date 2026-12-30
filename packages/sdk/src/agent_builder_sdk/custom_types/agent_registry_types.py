@@ -156,8 +156,8 @@ class AgentConfiguration:
     short_description: str
     status: VersionStatus
     agent_card: AgentCard
-    monitoring_type: MonitoringType
-    notifications_enabled: NotificationStatus
+    monitoring_type: Optional[MonitoringType] = None
+    notifications_enabled: Optional[NotificationStatus] = None
     compute_configuration: Optional[ComputeConfiguration] = None
     input_payload_schema: Optional[Dict[str, Any]] = None
     output_payload_schema: Optional[Dict[str, Any]] = None
@@ -176,3 +176,5 @@ class GetAgentVersionOutput:
     configuration: AgentConfiguration
     status: VersionStatus
     status_message: Optional[str] = None
+    # The name the agent is registered under: the agent_id that invoke_agent takes.
+    agent_id: Optional[str] = None
