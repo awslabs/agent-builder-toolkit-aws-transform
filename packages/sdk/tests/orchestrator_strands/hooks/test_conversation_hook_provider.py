@@ -4,7 +4,7 @@
 
 import copy
 from pathlib import Path
-from typing import Any, List, Tuple
+from typing import Any, Iterator, List, Tuple
 from unittest.mock import Mock, patch
 
 import pytest
@@ -16,6 +16,7 @@ from strands.types.content import ContentBlock, Message
 
 from agent_builder_sdk.orchestrator_strands.conversation.repository import (
     ConversationRepository,
+    conversation_persist,
 )
 from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider import (
     ConversationHookProvider,
@@ -348,3 +349,34 @@ async def test_a_fold_by_the_conversation_manager_shortens_the_next_turns(tmp_pa
     assert texts(model.seen[-1]) == ["SUMMARY", "Understood.", "q2", "a2", "q3"]
     stored = repository.conversations[MessageSourceType.USER.value]["u1"]
     assert texts([entry.message for entry in stored]) == ["SUMMARY", "Understood.", "q3", "a3"]
+
+
+@pytest.fixture
+def persist_off() -> Iterator[None]:
+    """Run the test as a turn whose messages are not stored."""
+    token = conversation_persist.set(False)
+    yield
+    conversation_persist.reset(token)
+
+
+def test_message_added_hook_stores_nothing_when_persist_is_off(
+    hook_provider: ConversationHookProvider, mock_agent: Mock, persist_off: None
+) -> None:
+    message = Message(role="user", content=[ContentBlock(text="Test message")])
+
+    hook_provider._on_message_added(MessageAddedEvent(message=message, agent=mock_agent))
+
+    hook_provider.repository.add_message_for_agent.assert_not_called()
+
+
+def test_after_invocation_hook_stores_no_forced_reply_when_persist_is_off(
+    hook_provider: ConversationHookProvider, mock_agent: Mock, persist_off: None
+) -> None:
+    mock_agent.messages = [Message(role="user", content=[ContentBlock(text="Test message")])]
+    result = Mock(state={"force_stop_response": "forced answer"})
+
+    hook_provider._after_invocation(AfterInvocationEvent(agent=mock_agent, result=result))
+
+    hook_provider.repository.add_message_for_agent.assert_not_called()
+    hook_provider.repository.save.assert_not_called()
+    assert len(mock_agent.messages) == 1
