@@ -5,6 +5,7 @@
 import json
 import textwrap
 from pathlib import Path
+from types import ModuleType
 
 
 def _write_module(pkg: Path, name: str, content: str) -> Path:
@@ -185,6 +186,44 @@ class TestClassExtraction:
         )
         entries = generate_sdk_docs.extract_sdk(tmp_sdk)
         assert "Extends: BaseAgent, Mixin" in entries[0]["description"]
+
+    def test_skips_overload_stubs(self, generate_sdk_docs: ModuleType, tmp_sdk: Path) -> None:
+        _write_module(
+            tmp_sdk,
+            "overloads.py",
+            '''\
+            import typing
+            from typing import overload
+
+            class Links:
+                """Links."""
+
+                @overload
+                @staticmethod
+                def link(text: str, link_id: str) -> str: ...
+
+                @typing.overload
+                @staticmethod
+                def link(text: str, *, old_id: str) -> str: ...
+
+                @staticmethod
+                def link(text: str, link_id: str = "", *, old_id: str = "") -> str:
+                    """Build a link."""
+                    return text
+
+            @overload
+            def parse(value: str) -> str: ...
+
+            def parse(value: str) -> str:
+                """Parse a value."""
+                return value
+            ''',
+        )
+        entries = generate_sdk_docs.extract_sdk(tmp_sdk)
+        functions = [(e["name"], e["docstring"]) for e in entries if e["kind"] != "class"]
+        assert functions == [("Links.link", "Build a link."), ("parse", "Parse a value.")]
+        links = next(e for e in entries if e["name"] == "Links")
+        assert links["description"].count("link(") == 1
 
 
 class TestSignatureFormatting:
@@ -413,6 +452,23 @@ class TestRealSDK:
         reloaded = json.loads(output.read_text())
         assert len(reloaded) == len(entries)
         assert reloaded[0] == entries[0]
+
+    def test_factory_boto_client_config_description_is_complete(
+        self, generate_sdk_docs: ModuleType, real_sdk_path: Path
+    ) -> None:
+        """A continuation line that holds ': ' ends a parameter description early."""
+        descriptions = {
+            e["name"]: e["description"]
+            for e in generate_sdk_docs.extract_sdk(real_sdk_path)
+            if e["file"] == "agent_builder_sdk/agent_factory.py"
+        }
+        for name in (
+            "create_default_orchestrator",
+            "create_default_async_orchestrator",
+            "create_default_orchestrator_with_subagent",
+            "create_default_async_orchestrator_with_subagent",
+        ):
+            assert "(120 seconds), not botocore's 60." in descriptions[name], name
 
     def test_committed_file_matches_generator(self, generate_sdk_docs, real_sdk_path, sdk_docs_json_path):
         """The committed sdk_docs.json must match what the generator produces."""
