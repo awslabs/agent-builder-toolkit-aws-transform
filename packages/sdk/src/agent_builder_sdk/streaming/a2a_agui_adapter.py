@@ -47,6 +47,7 @@ from ag_ui.core import (
 )
 from pydantic import BaseModel, Field
 
+from agent_builder_sdk.orchestrator_strands.conversation.repository import TurnErrorNote
 from agent_builder_sdk.streaming.a2a_frame_utils import (
     RELAY_CYCLE_SEPARATOR,
     RELAY_TOOL_NAME,
@@ -116,6 +117,18 @@ class StreamState:
     # events here; the stream loop drains them and yields their frames before the terminal. Kept off
     # the model stream because they are known only after the turn's final message is assembled.
     side_events: List[Any] = field(default_factory=list)
+    # Text that the persist hook adds to the turn's reply after the text on the stream: a rendered
+    # surface that no streamed text holds. Sent, and cleared, when the reply's message closes.
+    reply_tail: str = ""
+    # True once text, reasoning or a tool call of the current model call reached the client, so a
+    # retry of that call would add a second attempt to output the client already has. The retry
+    # strategy clears it when a model call starts.
+    content_streamed: bool = False
+    # time.monotonic() value at which the turn's asyncio.timeout fires.
+    turn_deadline: float | None = None
+    # Filled by a hook that ends the turn with a message for the user (see TurnErrorNote); the
+    # terminal RUN_ERROR then carries that message instead of the generic error.
+    error_note: TurnErrorNote = field(default_factory=TurnErrorNote)
 
     def __post_init__(self) -> None:
         self.run_id = str(uuid.uuid4())
@@ -202,6 +215,9 @@ def _start_run_if_needed(state: StreamState, out: List[BaseEvent]) -> None:
 
 def _close_message_if_open(state: StreamState, out: List[BaseEvent]) -> None:
     if state.open_message_id is not None:
+        if state.reply_tail:
+            out.append(TextMessageContentEvent(message_id=state.open_message_id, delta=state.reply_tail))
+            state.reply_tail = ""
         out.append(TextMessageEndEvent(message_id=state.open_message_id))
         state.open_message_id = None
 
@@ -236,6 +252,14 @@ def _end_model_call(state: StreamState, out: List[BaseEvent]) -> None:
     state.reasoning_message_id = None
 
 
+_CONTENT_EVENTS = (
+    TextMessageContentEvent,
+    ReasoningMessageContentEvent,
+    ToolCallStartEvent,
+    ToolCallArgsEvent,
+)
+
+
 def adapt(
     event: Dict[str, Any],
     state: StreamState,
@@ -246,8 +270,16 @@ def adapt(
     Returns a list because one Strands event can synthesize several AG-UI events
     (e.g. a first text token emits RunStarted + TextMessageStart + TextMessageContent).
     Unrecognized events return [] (dropped). ``cfg`` gates the reasoning and tool-call
-    categories at the branch head; run lifecycle and text are always emitted.
+    categories at the branch head; run lifecycle and text are always emitted. Sets
+    ``state.content_streamed`` when the result carries content.
     """
+    out = _adapt(event, state, cfg)
+    if any(isinstance(agui_event, _CONTENT_EVENTS) for agui_event in out):
+        state.content_streamed = True
+    return out
+
+
+def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> List[BaseEvent]:
     if not isinstance(event, dict):
         return []
 
@@ -364,10 +396,10 @@ def adapt(
             # Read-or-mint the dedicated id: the persist hook (AfterInvocationEvent) fires before this
             # terminal is mapped, so it may have already minted force_stop_message_id for the same
             # force_stop text — reuse it so the streamed message and its persisted copy reconcile.
-            msg_id = state.ensure_force_stop_message_id()
+            msg_id = state.open_message_id = state.ensure_force_stop_message_id()
             out.append(TextMessageStartEvent(message_id=msg_id, role="assistant"))
             out.append(TextMessageContentEvent(message_id=msg_id, delta=force_stop_text))
-            out.append(TextMessageEndEvent(message_id=msg_id))
+            _close_message_if_open(state, out)
         # If force_stop_streamed, send_message_to_subagent_and_relay already streamed this answer live under
         # the same id; _end_model_call above closed that block, so we skip re-emitting it here.
         out.append(RunFinishedEvent(thread_id=state.thread_id, run_id=state.run_id))

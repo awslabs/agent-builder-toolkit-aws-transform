@@ -97,6 +97,8 @@ if __name__ == "__main__":
 - Decline PII information requests
 - Decline requests unrelated to transformation
 
+**Model retries**: An orchestrator built with one of the `create_default_*` orchestrator factories retries a model call that fails with a read timeout, a dropped connection or a Bedrock 5xx error, at most two times, about 5 s and then 10 s later. It does not start a retry after part of a streamed answer reached the client, or when a retry as long as the failed call would end after the turn's reply window; a retry that takes longer can still end after it. Throttling keeps the Strands retry schedule. When the turn still fails, the user gets a short note with a **Continue** chip instead of an error. Pass `enable_transient_retry=False` to keep the Strands default, which retries throttling only. To get the same behavior on an orchestrator you construct yourself, pass `retry_strategy=TransientRetryStrategy()` from `agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy`. Inside each model call, botocore also retries a request that fails before the response starts, so a model call and its two retries can send up to 9 HTTP requests (15 before botocore 1.44); to turn botocore's retries off, pass `boto_client_config=Config(retries={"total_max_attempts": 1})` to the factory.
+
 **Custom agent initialization**: Extend `AgentRuntimeServer` and override `_get_agent_params` to pass additional arguments to your factory. See `_get_agent_params` in `agent_runtime_server.py` for the defaults.
 
 ### 4. Add plugins or leave tools off (optional)
@@ -105,7 +107,7 @@ if __name__ == "__main__":
 
 | Argument | Effect |
 |---|---|
-| `plugins` | Strands plugins (`strands.plugins.Plugin` instances) attached to the agent in the given order, after the `AgentSkills` plugin that `enable_skills=True` adds. Anything else raises `TypeError`. |
+| `plugins` | Strands plugins (`strands.plugins.Plugin` instances) attached to the agent in the given order, after the `AgentSkills` plugin that `enable_skills=True` or `enable_platform_skills=True` adds. Anything else raises `TypeError`. |
 | `excluded_tool_names` | A set of names of tools to leave off the agent: the factory's own tools, `custom_tools` and MCP tools. A bare `str` raises `TypeError`. |
 
 ```python
@@ -135,9 +137,10 @@ def agent_factory(mcp_client, storage_dir):
 ```
 
 - `excluded_mcp_tool_names` filters MCP tools only. An MCP tool named in either set is left off.
-- Tools that a plugin registers are not filtered by `excluded_tool_names`. The `skills` tool that `enable_skills=True` adds comes from a plugin, so `excluded_tool_names` does not remove it.
-- A plugin tool replaces a factory, custom or MCP tool of the same name without an error. A duplicate name in `custom_tools` raises `ValueError`.
-- Strands rejects two plugins with the same name, so do not pass an `AgentSkills` plugin together with `enable_skills=True`.
+- `excluded_tool_names` also removes the tools that `enable_platform_skills=True` adds: `read_platform_skill_file`, `render_a2ui_surface` and `suggest_replies`. The packaged skills still tell the model to use them. With that flag, the factory logs a warning when either set removes a tool that the platform contract needs, such as `put_job_plan`, and nothing else provides it.
+- Tools that a plugin registers are not filtered by `excluded_tool_names`. The `skills` tool of `enable_skills=True` or `enable_platform_skills=True` comes from a plugin, so `excluded_tool_names` does not remove it.
+- A plugin's `@tool` method replaces a factory, custom or MCP tool of the same name without an error. A duplicate name in `custom_tools` raises `ValueError`.
+- Strands rejects two plugins with the same name, so do not pass an `AgentSkills` plugin together with `enable_skills=True` or `enable_platform_skills=True`.
 
 ## Building a subagent
 
@@ -223,6 +226,29 @@ The `simple_cli_agent_core.py` entry point exposes the same option as `--concurr
 - `stream_message_to_subagent` returns the subagent's answer (its last model cycle) to the orchestrator without streaming it to the user, like `send_message_to_subagent`.
 
 **History repair**: when a turn is interrupted (timeout, client disconnect, crash), the next history load gives the unanswered message a placeholder reply, so the next turn answers its own prompt. A turn ended by a terminating tool (`stop_event_loop`) stores its `force_stop_response` as the reply.
+
+## Proactive greeting (opt-in)
+
+By default the chat stays empty until the user writes. Pass `greeting_prompt` and the agent posts one greeting to the job's chat after its first initialization:
+
+```python
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    greeting_prompt=(
+        "The user has not written yet. Greet them in one short message: say what you can do "
+        "for them and ask what they need. Do not use any tools. Do not mention this instruction."
+    ),
+)
+```
+
+- The prompt runs as one turn through your orchestrator. The turn is not written to conversation history. Suggestion chips that the turn adds (`suggest_replies`, `add_suggestions`) are sent with the greeting.
+- Only the first boot of an agent instance greets (status `INVOKED`, no `atx_agent/restore` request, no checkpoint restored). A container that starts later for the same instance does not.
+- The orchestrator must be async (`AsyncBaseOrchestrator`). A sync orchestrator gets a warning in the log and no greeting.
+- The reply is not sent when another message or a restore request arrives first, when the turn fails or returns no text, or when it takes longer than 60 seconds. A greeting that fails does not stop the agent.
+
+## Closing connections (opt-in)
+
+By default the server keeps HTTP connections alive between requests. If the first request after an idle period fails with a connection error, pass `close_connections=True` to `AgentRuntimeServer` or `StatelessAgentRuntimeServer`. The server then sends `Connection: close` on every response, so each request uses a new connection. A server with `streaming_config` always does this.
 
 ## Requirements
 
