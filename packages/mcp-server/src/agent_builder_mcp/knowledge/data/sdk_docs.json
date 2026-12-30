@@ -2249,7 +2249,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/logging_config.py",
     "module": "agent_builder_sdk.logging_config",
-    "docstring": "Configure logging based on stage, then LOG_LEVEL when it is set.\n\nBody loggers stay at INFO or above and botocore credential logs are redacted. The handlers that\nthe root logger has at the time of the call write no presigned URL signature or token and no raw\nS3 reply, whichever logger the record comes from. A handler added to the root later runs after\nthese and gets the record they redacted, unless their level skipped it: call this again to cover\nit. A handler on another logger is not covered.",
+    "docstring": "Configure logging based on stage, then LOG_LEVEL when it is set.\n\nBody loggers stay at INFO or above and botocore credential logs are redacted. The handlers that\nthe root logger has at the time of the call write no raw S3 reply and no signature or token of a\npresigned URL in its usual query form (not percent-encoded in another URL, not as a dict or a\nheader), whichever logger the record comes from. A handler added to the root later runs after\nthese and gets the record they redacted, unless their level skipped it: call this again to cover\nit. A handler on another logger is not covered.",
     "signature": "configure_logging()",
     "description": ""
   },

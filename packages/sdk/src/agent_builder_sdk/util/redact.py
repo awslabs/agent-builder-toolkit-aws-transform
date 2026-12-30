@@ -29,53 +29,70 @@ _SECRET_NAME = (
     r"|secret[_-]?(?:access[_-]?)?key|session[_-]?token|auth(?:orization|z)[_-]?token|password)"
 )
 
-# A line starts at a real newline, after a literal "\n" (the repr of a multi-line output), or
-# after a quote (the first line of a repr or a JSON string).
-_LINE_START = r"(?:^|(?<=\\n)|(?<=[\"']))"
+
+def _line_start(group: str) -> str:
+    """A real line start, which sets ``group``, or the start of a line inside a string: after a
+    literal "\\n" (the repr of a multi-line output) or a quote (the first line of a repr or a JSON
+    string)."""
+    return rf"(?:(?P<{group}>^)|(?<=\\n)|(?<=[\"']))"
 
 
-def _quoted(group: str) -> str:
-    """A quoted value of at least 8 characters on one line, closed by the same quote. The quote may
-    be escaped (JSON inside a repr), and an escaped character inside the value is read whole, so an
-    escaped quote does not end it. ponytail: a value that holds its own quote inside an already
-    escaped string ends at that quote; read escape depth if such values show up."""
-    return (
-        rf"b?(?P<{group}>\\?[\"'])"
-        rf"(?:(?!(?P={group}))(?:\\[^\n]|[^\\\n])){{{_MIN_SECRET_LEN},}}"
-        rf"(?P={group})"
-    )
+def _quoted(group: str, doubled: bool = False) -> str:
+    """A quoted value of at least 8 characters on one line. JSON in a string and a repr put
+    backslashes before the quotes: the value ends at the first quote with as many of them as the
+    opening quote. Else it ends at the last quote with more (a value that ends with a backslash).
+    ``doubled``: a doubled quote stands for one inside the value (YAML)."""
+    close = rf"(?P={group})"
+    pair = rf"|{close}{close}" if doubled else ""
+    # A run of backslashes is read whole with the character after it, so there is one way to match.
+    char = rf"(?:(?!{close})\\*+[^\\\n]{pair})"
+    short = rf"(?:(?!{close})[^\\\n]{pair}){{0,{_MIN_SECRET_LEN - 1}}}{close}" + (rf"(?!{close})" if doubled else "")
+    return rf"b?(?P<{group}>\\*[\"'])(?!{short}){char}*(?:{close}|\\+{close})"
 
 
-# An unquoted value: one word, read whole (possessive), so no part of it stays visible. A quote
-# ends it only where a closing quote can stand: before a space, a delimiter or the end.
+# An unquoted value inside a string: one word, read whole (possessive), so no part of it stays
+# visible. A quote ends it only where a closing quote can stand: before a space, a delimiter or the end.
 _WORD = (
-    r"(?!\\?[\"'])(?:(?!\\n)[^\s\"']|[\"'](?![\s,;:)\]}\"'\\]|$))"
+    r"(?!\\*[\"'])(?:(?!\\n)[^\s\"']|[\"'](?![\s,;:)\]}\"'\\]|$))"
     rf"{{{_MIN_SECRET_LEN},}}+"
 )
+# At a real line start no string has to close, so the value goes on to the next space. A short
+# quoted value is kept.
+_LINE_WORD = rf"(?!b?\\*[\"'][^\s\"']{{0,{_MIN_SECRET_LEN - 1}}}[\"'][,;:)\]}}]*(?!\S))\S{{{_MIN_SECRET_LEN},}}+"
 # Code such as form.get('password'), os.environ["X"] or get_password() is not a value.
 _NOT_CODE = r"(?![\w.]+(?:\(\)|[(\[]\\?[\"']))"
-# Nor is a shell reference: $NAME, ${NAME} or $(command).
-_NOT_SHELL_REF = r"(?!(?-i:\$(?:[({]|(?:[A-Z_][A-Z0-9_]*|[a-z_]+)(?![^\s\"'\\]))))"
+# Nor is a shell reference: $NAME, ${NAME}, $(command) or `command`.
+_NOT_SHELL_REF = r"(?!(?-i:\$[({]|(?:\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)|`[^`\n]*`)(?![^\s\"'\\])))"
+# Nor is YAML structure or a type: {secret}, Optional[str].
+_NOT_STRUCTURE = r"(?![^\s{}\[\]]*[{}\[\]])"
 _LINE_END = r"(?=[ \t\r]*(?:$|\\n|[#;\"']))"
+
+
+def _value(line: str, quoted: str, kept: str, end: str = "") -> str:
+    """A quoted value, or one word that is not ``kept`` and stands before ``end``. ``line`` is the
+    group that a real line start sets."""
+    return rf"(?:{quoted}(?({line})\S*)|{kept}(?({line}){_LINE_WORD}|{_WORD}){end})"
+
 
 _CREDENTIAL_RE = re.compile(
     # An AWS access key id, upper case only.
     r"(?-i:\b(?:AKIA|ASIA)[0-9A-Z]{16}\b)"
-    # JSON or a Python dict: "password": "value".
-    rf"|\\?[\"']{_SECRET_NAME}\\?[\"']\s*:\s*{_quoted('json')}"
+    # JSON or a Python dict: "password": "value", also in a JSON string or a repr.
+    rf"|(?<!\\)\\*[\"']{_SECRET_NAME}\\*[\"']\s*:\s*{_quoted('json')}"
     # Env file: API_KEY=value at the start of a line, so an indented keyword argument
     # (password=form.get(...)) is kept.
-    rf"|{_LINE_START}(?:export[ \t]+)?{_SECRET_NAME}="
-    rf"(?:{_quoted('env')}|{_NOT_CODE}{_NOT_SHELL_REF}{_WORD})"
+    rf"|{_line_start('env_line')}(?:export[ \t]+)?{_SECRET_NAME}="
+    rf"{_value('env_line', _quoted('env'), _NOT_CODE + _NOT_SHELL_REF)}"
     # INI (the AWS credentials file): aws_secret_access_key = value. An unquoted value is one word
     # that ends the line or stands before a comment.
-    rf"|{_LINE_START}[ \t]*{_SECRET_NAME}[ \t]+=[ \t]+(?:{_quoted('ini')}|{_NOT_CODE}{_WORD}{_LINE_END})"
+    rf"|{_line_start('ini_line')}[ \t]*{_SECRET_NAME}[ \t]+=[ \t]+"
+    rf"{_value('ini_line', _quoted('ini'), _NOT_CODE, _LINE_END)}"
     # The repr of boto3 credentials: Credentials(access_key=..., secret_key='...', token='...').
     rf"|(?:(?<=\()|(?<=, ))(?:secret_key|token)={_quoted('repr')}"
     # YAML: password: value, also as a list item. An unquoted value is as in INI, so prose such as
     # "password: is required here" is kept. So is structure and typing: {secret}, Optional[str].
-    rf"|{_LINE_START}[ \t]*(?:-[ \t]+)?{_SECRET_NAME}:[ \t]+"
-    rf"(?:{_quoted('yaml')}|(?![^\s{{}}\[\]]*[{{}}\[\]]){_NOT_CODE}{_NOT_SHELL_REF}{_WORD}{_LINE_END})",
+    rf"|{_line_start('yaml_line')}[ \t]*(?:-[ \t]+)?{_SECRET_NAME}:[ \t]+"
+    rf"{_value('yaml_line', _quoted('yaml', doubled=True), _NOT_STRUCTURE + _NOT_CODE + _NOT_SHELL_REF, _LINE_END)}",
     re.IGNORECASE | re.MULTILINE,
 )
 

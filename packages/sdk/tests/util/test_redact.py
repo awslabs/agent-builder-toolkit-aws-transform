@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for credential redaction."""
 
+import json
 import logging
+import random
+import string
 import sys
 import time
 
@@ -84,6 +87,36 @@ class TestScrub:
     def test_quote_inside_an_unquoted_value_does_not_end_it(self, text):
         assert scrub(text) == REDACTED
 
+    @pytest.mark.parametrize("as_repr", [False, True])
+    @pytest.mark.parametrize("depth", [1, 2, 3, 4])
+    @pytest.mark.parametrize("value", ["Zq9x7Kp4m3Tw", "Zq9x\"7Kp4'm3Tw", "Zq9x\\7Kp4\\m3Tw", "Zq9x7Kp4m3Tw\\"])
+    def test_nested_json(self, value, depth, as_repr):
+        text = json.dumps({"password": value})
+        for _ in range(depth - 1):
+            text = json.dumps({"a": text})
+        result = scrub(repr(text) if as_repr else text)
+        assert REDACTED in result
+        assert not [part for part in ("Zq9x", "7Kp4", "m3Tw") if part in result]
+
+    @pytest.mark.parametrize("form", ["PASSWORD={}", "  password = {}", "- password: {}"])
+    def test_no_half_of_a_random_value_is_left(self, form):
+        rng = random.Random(140)
+        alphabet = string.ascii_letters + string.digits + string.punctuation
+        for _ in range(20_000):
+            text = form.format("".join(rng.choices(alphabet, k=20)))
+            # Whole or not at all: a value that looks like code or a reference is kept.
+            assert scrub(text) in (text, REDACTED)
+
+    @pytest.mark.parametrize("form", ["PASSWORD={}", "password = {}", "password: {}"])
+    @pytest.mark.parametrize("mark", list(",;:)\"'"))
+    def test_quote_before_a_delimiter_does_not_end_a_value_at_a_line_start(self, form, mark):
+        assert scrub(form.format(f"Zq9x7Kp4'{mark}m3Tw8Rv6")) == REDACTED
+
+    @pytest.mark.parametrize("text", ["password: 'Zq9x7Kp4''m3Tw 8Rv6'", "password: 'Zq''9x7Kp4 m3Tw'"])
+    def test_yaml_doubled_quote_does_not_end_the_value(self, text):
+        assert scrub(text) == REDACTED
+        assert scrub(json.dumps(text)) == f'"{REDACTED}"'
+
     def test_value_in_a_repr_ends_at_the_closing_quote(self):
         assert scrub(f"['API_KEY={SECRET}', 'x=1']") == f"['{REDACTED}', 'x=1']"
 
@@ -117,6 +150,7 @@ class TestScrub:
             "password=form.get('password')",
             "PASSWORD=${DB_PASSWORD}",
             "PASSWORD=$(get-the-secret)",
+            "PASSWORD=`get-the-secret`",
             "password: ${DB_PASSWORD}",
             "    api_key: Optional[str]",
         ],
@@ -132,8 +166,9 @@ class TestScrub:
     def test_short_and_empty_exact_secrets_are_ignored(self):
         assert scrub("a short pw", ["pw", "", "short"]) == "a short pw"
 
-    def test_long_unclosed_value_is_fast(self):
-        text = '"password": "' + "a\\" * 50_000
+    @pytest.mark.parametrize("unit", ["a\\", "\\", "\\\\\"", '"', "''", "'password: '"])
+    def test_long_unclosed_value_is_fast(self, unit):
+        text = '"password": \\"' + unit * 50_000
         start = time.monotonic()
         scrub(text)
         assert time.monotonic() - start < 1

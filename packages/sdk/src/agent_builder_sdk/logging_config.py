@@ -34,8 +34,9 @@ def configure_logging():
     """Configure logging based on stage, then LOG_LEVEL when it is set.
 
     Body loggers stay at INFO or above and botocore credential logs are redacted. The handlers that
-    the root logger has at the time of the call write no presigned URL signature or token and no raw
-    S3 reply, whichever logger the record comes from. A handler added to the root later runs after
+    the root logger has at the time of the call write no raw S3 reply and no signature or token of a
+    presigned URL in its usual query form (not percent-encoded in another URL, not as a dict or a
+    header), whichever logger the record comes from. A handler added to the root later runs after
     these and gets the record they redacted, unless their level skipped it: call this again to cover
     it. A handler on another logger is not covered.
     """
