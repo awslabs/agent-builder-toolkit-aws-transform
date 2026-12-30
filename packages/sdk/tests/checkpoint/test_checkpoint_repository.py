@@ -785,25 +785,6 @@ class TestCreateCheckpointRepository:
         with patch.object(zipfile.ZipFile, "write", write_after_writer_removes):
             assert checkpoint_repository._create_zip_from_path(str(tmp_path)) is None
 
-    def test_create_zip_skips_file_removed_during_walk(
-        self, checkpoint_repository: CheckpointRepository, tmp_path: Path
-    ) -> None:
-        """A file renamed away after the walk listed it, before its size is read, is skipped."""
-        (tmp_path / "requests.json").write_text("[]")
-        (tmp_path / "requests.tmp").write_text("[1]")
-        real_is_file = Path.is_file
-
-        def is_file_then_writer_renames(self: Path) -> bool:
-            result = real_is_file(self)
-            if self.name == "requests.tmp":
-                os.replace(self, tmp_path / "requests.json")
-            return result
-
-        with patch.object(Path, "is_file", is_file_then_writer_renames):
-            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
-
-        assert zipfile.ZipFile(BytesIO(zip_content)).namelist() == ["requests.json"]
-
     def test_create_zip_skips_directory_removed_during_walk(
         self, checkpoint_repository: CheckpointRepository, tmp_path: Path
     ) -> None:
@@ -955,6 +936,111 @@ class TestCreateCheckpointRepository:
                 # Verify file content
                 assert zf.read("test.txt") == b"test content"
                 assert zf.read("non_empty/file.txt") == b"content"
+
+    def test_create_zip_skips_file_removed_during_walk(self, checkpoint_repository, tmp_path):
+        """A file removed between the type check and the size read is left out."""
+        (tmp_path / "keep.txt").write_text("keep")
+        gone = tmp_path / "gone.txt"
+        gone.write_text("gone")
+        real_is_file = Path.is_file
+
+        def is_file_then_remove(path: Path) -> bool:
+            result = real_is_file(path)
+            if path == gone:
+                path.unlink()
+            return result
+
+        with patch.object(Path, "is_file", is_file_then_remove):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+
+    def test_create_zip_skips_file_removed_before_write(self, checkpoint_repository, tmp_path):
+        """A file removed after the walk and before it is zipped is left out."""
+        (tmp_path / "keep.txt").write_text("keep")
+        gone = tmp_path / "gone.txt"
+        gone.write_text("gone")
+        real_write = zipfile.ZipFile.write
+
+        def remove_then_write(zf: zipfile.ZipFile, filename: Any, *args: Any, **kwargs: Any):
+            if Path(filename) == gone:
+                gone.unlink()
+            return real_write(zf, filename, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "write", remove_then_write):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+
+    @pytest.mark.parametrize("save", ["update_checkpoint", "create_checkpoint"])
+    def test_no_upload_when_every_file_is_removed_before_write(
+        self, checkpoint_repository, mock_artifact_store, tmp_path, caplog, save
+    ):
+        """An empty zip must not replace the last good checkpoint."""
+        (tmp_path / "empty_dir").mkdir()
+        state = tmp_path / "state.json"
+        state.write_text("{}")
+        mock_artifact_store.list_artifacts.return_value = {"artifacts": [{"artifactId": "old"}]}
+        real_write = zipfile.ZipFile.write
+
+        def remove_then_write(zf: zipfile.ZipFile, filename: Any, *args: Any, **kwargs: Any):
+            state.unlink()
+            return real_write(zf, filename, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "write", remove_then_write):
+            assert not getattr(checkpoint_repository, save)(location=str(tmp_path))
+
+        mock_artifact_store.upload_artifact.assert_not_called()
+        assert "gone before they were zipped" in caplog.text
+
+    def test_create_zip_skips_directory_replaced_by_file(self, checkpoint_repository, tmp_path):
+        """A directory that becomes a file between the type check and the listing is left out."""
+        (tmp_path / "keep.txt").write_text("keep")
+        swapped = tmp_path / "swapped"
+        swapped.mkdir()
+        real_iterdir = Path.iterdir
+
+        def replace_then_iterdir(path: Path):
+            if path == swapped:
+                path.rmdir()
+                path.write_text("now a file")
+            return real_iterdir(path)
+
+        with patch.object(Path, "iterdir", replace_then_iterdir):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+
+    def test_create_zip_skips_file_whose_parent_is_replaced(
+        self, checkpoint_repository, tmp_path, caplog
+    ):
+        """A file whose parent becomes a file before the write is left out and counted."""
+        (tmp_path / "keep.txt").write_text("keep")
+        parent = tmp_path / "parent"
+        parent.mkdir()
+        gone = parent / "gone.txt"
+        gone.write_text("gone")
+        real_write = zipfile.ZipFile.write
+
+        def replace_then_write(zf: zipfile.ZipFile, filename: Any, *args: Any, **kwargs: Any):
+            if Path(filename) == gone:
+                gone.unlink()
+                parent.rmdir()
+                parent.write_text("now a file")
+            return real_write(zf, filename, *args, **kwargs)
+
+        with (
+            caplog.at_level("INFO"),
+            patch.object(zipfile.ZipFile, "write", replace_then_write),
+        ):
+            zip_content = checkpoint_repository._create_zip_from_path(str(tmp_path))
+
+        with zipfile.ZipFile(BytesIO(zip_content), "r") as zf:
+            assert zf.namelist() == ["keep.txt"]
+        assert "1 files, 1 skipped" in caplog.text
 
     def test_create_zip_from_nonexistent_path(self, checkpoint_repository):
         """Test ZIP creation from non-existent path returns None."""

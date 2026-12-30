@@ -52,8 +52,8 @@ _IN_PLACE_RESTORE_ERRNOS = {errno.EXDEV, errno.EACCES, errno.EPERM, errno.EBUSY}
 
 
 def _raise_unless_removed(error: OSError) -> None:
-    """os.walk error hook: skip a directory that was removed, raise any other listing error."""
-    if not isinstance(error, FileNotFoundError):
+    """os.walk error hook: skip a directory that was removed or replaced, raise other errors."""
+    if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
         raise error
 
 
@@ -376,6 +376,7 @@ class CheckpointRepository:
             files: list[Path] = []
             empty_dirs: list[Path] = []
             input_bytes = 0
+            skipped = 0
             for root, dirs, names in os.walk(source, onerror=_raise_unless_removed):
                 if Path(root) == source:
                     dirs[:] = [d for d in dirs if not d.startswith(_RESTORE_WORK_PREFIX)]
@@ -389,31 +390,39 @@ class CheckpointRepository:
                             # Only add empty directories (non-empty ones are implicitly
                             # created by their files).
                             empty_dirs.append(file_path)
-                    except FileNotFoundError:
-                        continue
+                    except (FileNotFoundError, NotADirectoryError):
+                        skipped += 1
 
+            if not files:
+                logger.warning(
+                    f"Directory exists but contains no files, skipping checkpoint: {source_path}"
+                )
+                return None
+
+            # Directory has files, create zip
             zip_buffer = BytesIO()
-            written = 0
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 for file_path in files:
                     try:
                         zip_file.write(file_path, file_path.relative_to(source))
-                        written += 1
-                    except FileNotFoundError:
-                        logger.info(f"Skipping {file_path}: removed while checkpointing")
+                    except (FileNotFoundError, NotADirectoryError):
+                        skipped += 1
+                # Read from the zip: a file replaced by a directory is stored as a directory.
+                written = sum(not entry.is_dir() for entry in zip_file.infolist())
                 for dir_path in empty_dirs:
                     zip_file.writestr(str(dir_path.relative_to(source)) + "/", "")
-
             if not written:
+                # Restoring an empty zip would clear the folder, so keep the last checkpoint.
                 logger.warning(
-                    f"Directory exists but contains no files, skipping checkpoint: {source_path}"
+                    f"All {len(files)} files were gone before they were zipped, "
+                    f"skipping checkpoint: {source_path}"
                 )
                 return None
             zip_content = zip_buffer.getvalue()
             size_kb = len(zip_content) / 1024
             logger.info(
                 f"Created checkpoint ZIP from directory: {size_kb:.2f} KB "
-                f"(input: {input_bytes / 1024:.2f} KB, {written} files, "
+                f"(input: {input_bytes / 1024:.2f} KB, {written} files, {skipped} skipped, "
                 f"wall: {time.perf_counter() - wall_start:.3f}s, "
                 f"cpu: {time.thread_time() - cpu_start:.3f}s)"
             )

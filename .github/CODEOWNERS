@@ -1,2 +1,5 @@
 # Protect CI/CD workflows from unauthorized modification
 .github/workflows @tabjord @lzongren @HellcatOvO
+# Protect the non-public-reference rules and their tests
+scripts/check_public_refs.py @tabjord @lzongren @HellcatOvO
+tests/test_check_public_refs.py @tabjord @lzongren @HellcatOvO

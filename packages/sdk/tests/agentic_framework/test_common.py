@@ -27,7 +27,9 @@ def session():
 
 @pytest.fixture
 def response():
-    return mock.create_autospec(requests.Response, instance=True)
+    response = mock.create_autospec(requests.Response, instance=True)
+    response.raw = mock.Mock(length_remaining=0)  # the whole body arrived
+    return response
 
 
 @pytest.fixture
@@ -91,21 +93,23 @@ def test_calculate_digest_error(mock_sha256):
         common.calculate_digest(b"test content")
 
 
-def test_upload_from_presigned_url_success(session, response, upload_response):
+@pytest.mark.parametrize("bytes_like", [bytes, bytearray, memoryview])
+def test_upload_from_presigned_url_success(session, response, upload_response, bytes_like: type):
     """Test successful upload using presigned URL."""
     response.status_code = 200
     session.put.return_value = response
 
-    content = b"test content"
+    content = bytes_like(b"test content")
     common.upload_from_presigned_url(upload_response, content)
 
     expected_headers = {"Content-Type": "application/octet-stream"}
     session.put.assert_called_once_with(
         "https://test-url.com",
-        data=content,
+        data=mock.ANY,
         headers=expected_headers,
         timeout=common._PRESIGNED_UPLOAD_TIMEOUT,
     )
+    assert session.put.call_args.kwargs["data"].read() == content  # streamed, not bytes
 
 
 def test_upload_from_presigned_url_failure(session, response, upload_response):
@@ -134,6 +138,7 @@ def test_upload_from_presigned_url_connection_error(session, upload_response):
         requests.exceptions.ReadTimeout("read timed out"),
         requests.exceptions.ConnectTimeout("connect timed out"),
         requests.exceptions.ConnectionError("connection failed"),
+        requests.exceptions.ChunkedEncodingError("connection broken"),
     ],
 )
 def test_upload_from_presigned_url_wraps_every_transport_error(exc, session, upload_response):
@@ -154,6 +159,7 @@ def test_upload_from_presigned_url_wraps_every_transport_error(exc, session, upl
         requests.exceptions.ReadTimeout("read timed out"),
         requests.exceptions.ConnectTimeout("connect timed out"),
         requests.exceptions.ConnectionError("connection failed"),
+        requests.exceptions.ChunkedEncodingError("connection broken"),
     ],
 )
 def test_download_from_presigned_url_wraps_every_transport_error(
@@ -211,7 +217,7 @@ def test_download_from_presigned_url_mounts_retry_policy(
     session, response, download_response, tmp_path
 ):
     """The download path shares the upload path's retry policy."""
-    response.content = b"downloaded content"
+    response.iter_content.return_value = [b"downloaded ", b"content"]
     response.status_code = 200
     session.get.return_value = response
 
@@ -235,7 +241,7 @@ def test_handle_boto_error():
 
 def test_download_from_presigned_url_success(session, response, download_response, tmp_path):
     """Test successful download using presigned URL."""
-    response.content = b"downloaded content"
+    response.iter_content.return_value = [b"downloaded ", b"content"]
     response.status_code = 200
     session.get.return_value = response
 
@@ -248,8 +254,11 @@ def test_download_from_presigned_url_success(session, response, download_respons
         "https://test-download-url.com",
         headers=expected_headers,
         timeout=common._PRESIGNED_DOWNLOAD_TIMEOUT,
+        stream=True,
     )
     assert destination_path.read_bytes() == b"downloaded content"
+    assert list(tmp_path.iterdir()) == [tmp_path / "file.zip"]
+    response.close.assert_called_once()
 
 
 def test_download_from_presigned_url_connection_error(session, download_response, tmp_path):
@@ -261,24 +270,23 @@ def test_download_from_presigned_url_connection_error(session, download_response
         common.download_from_presigned_url(download_response, str(destination_path))
 
 
-@mock.patch("agent_builder_sdk.agentic_framework.common.Path")
-def test_download_from_presigned_url_file_error(mock_path, response, session, download_response):
-    """Test download file write error handling."""
-    mock_path.return_value.write_bytes.side_effect = IOError("File write error")
-
-    response.content = b"downloaded content"
+def test_download_from_presigned_url_file_error(response, session, download_response, tmp_path):
+    """A destination that cannot be written raises, and leaves no temp file beside it."""
+    response.iter_content.return_value = [b"downloaded content"]
     response.status_code = 200
     session.get.return_value = response
-
-    destination_path = "/test/path/file.zip"
+    (tmp_path / "file.zip").mkdir()
 
     with pytest.raises(IOError):
-        common.download_from_presigned_url(download_response, destination_path)
+        common.download_from_presigned_url(download_response, str(tmp_path / "file.zip"))
+
+    assert list(tmp_path.iterdir()) == [tmp_path / "file.zip"]
+    response.close.assert_called_once()
 
 
 def test_download_from_presigned_url_capital_p_key(session, response, tmp_path):
     """Test download with s3PreSignedUrl (capital P) key for skill downloads."""
-    response.content = b"skill content"
+    response.iter_content.return_value = [b"skill content"]
     response.status_code = 200
     session.get.return_value = response
 
@@ -294,6 +302,7 @@ def test_download_from_presigned_url_capital_p_key(session, response, tmp_path):
         "https://skill-download-url.com",
         headers={"host": "s3.amazonaws.com"},
         timeout=common._PRESIGNED_DOWNLOAD_TIMEOUT,
+        stream=True,
     )
     assert destination_path.read_bytes() == b"skill content"
 

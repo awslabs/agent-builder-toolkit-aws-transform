@@ -27,6 +27,7 @@ from agent_builder_sdk.utils import (
     describe_agent_result,
     extract_source_information,
     extract_text_from_strands_agent_response,
+    get_platform_skills_contract_prompt,
     get_prompt,
     mcp_session_active,
     process_extension_handlers,
@@ -34,6 +35,8 @@ from agent_builder_sdk.utils import (
     reconcile_unanswered_user_turns,
     write_content_to_file,
 )
+
+TEST_STAGE = "test-stage"
 
 
 def test_get_prompt():
@@ -142,6 +145,17 @@ def test_extract_text_from_strands_agent_response(content: list[ContentBlock], e
     assert actual == expected
 
 
+def test_extract_text_from_strands_agent_response_skips_reasoning_quietly(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reasoning = {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig"}}}
+    message = Message(content=[reasoning, {"text": "hello"}], role="assistant")
+    result = AgentResult("end_turn", message, EventLoopMetrics(), state=None)
+
+    assert extract_text_from_strands_agent_response(result) == "hello"
+    assert "non-text content block" not in caplog.text
+
+
 class TestTransformEndpointConfig:
     """Tests for the TransformEndpointConfig class."""
 
@@ -186,10 +200,10 @@ class TestTransformEndpointConfig:
                 "https://iad.prod.agenticapi.elastic-gumby.ai.aws.dev",
             ),
             (
-                "gamma",
+                TEST_STAGE,
                 "eu-central-1",
                 "agenticapi",
-                "https://fra.gamma.agenticapi.elastic-gumby.ai.aws.dev",
+                f"https://fra.{TEST_STAGE}.agenticapi.elastic-gumby.ai.aws.dev",
             ),
             # GovCloud endpoints must resolve under the separate us-gov child zone; the commercial
             # apex has no DNS record for them in the gov partition. Matches the Agentic API
@@ -216,7 +230,7 @@ class TestTransformEndpointConfig:
         "stage,region,expected_url",
         [
             ("prod", "us-east-1", "https://transform-agents.us-east-1.api.aws"),
-            ("gamma", "eu-central-1", "https://transform-agents-gamma.eu-central-1.api.aws"),
+            (TEST_STAGE, "eu-central-1", f"https://transform-agents-{TEST_STAGE}.eu-central-1.api.aws"),
         ],
     )
     def test_create_external_agenticapi_endpoint_url(self, stage, region, expected_url):
@@ -1179,6 +1193,13 @@ class TestWriteContentToFile:
 
             # Verify directory was created
             assert os.path.exists(os.path.dirname(file_path))
+
+
+def test_get_platform_skills_contract_prompt_ships() -> None:
+    # Reads the real prompt file (no mock) through importlib.resources.
+    contract = get_platform_skills_contract_prompt()
+    assert "Orient, then plan" in contract
+    assert "plan step id" in contract
 
 
 def _assert_tool_uses_immediately_resolved(messages):
