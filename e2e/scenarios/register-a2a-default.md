@@ -1,6 +1,6 @@
 # Scenario: an orchestrator registered without a2aSupported can be chatted with
 
-Verifies the `a2aSupported` default (PR #57) the way a partner developer would meet it: build a
+Verifies the `a2aSupported` default (PR #149) the way a partner developer would meet it: build a
 plain agent in Kiro, deploy it, register and publish it with the toolkit's `register_agent` and
 `publish_agent_version` tools without the `a2aSupported` flag, and chat with it in an AWS Transform
 job. Every prompt below is typed verbatim by the simulated builder. Placeholders in `{braces}` are
@@ -10,7 +10,7 @@ filled by the runner (see `e2e/README.md`).
 {
   "id": "register-a2a-default",
   "title": "An orchestrator registered without a2aSupported can be chatted with",
-  "pr": 57,
+  "pr": 149,
   "agent": "a2adef-",
   "chat_label": "A2A Default Demo",
   "workspace": "toolkit-pr-e2e",
