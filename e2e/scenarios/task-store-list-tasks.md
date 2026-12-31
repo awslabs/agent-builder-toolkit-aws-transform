@@ -1,6 +1,6 @@
 # Scenario: a task survives a killed writer, and the task store lists what is left to do
 
-Verifies the task store change (PR #108) the way a partner developer would meet it: build an agent
+Verifies the task store change (PR #153) the way a partner developer would meet it: build an agent
 in Kiro whose tool kills a process while it saves a task, then opens the store again and asks it
 for the unfinished tasks. Deploy and register that agent, and run the tool from an AWS Transform
 job. Every prompt below is typed verbatim by the simulated builder. Placeholders in `{braces}` are
@@ -10,7 +10,7 @@ filled by the runner (see `e2e/README.md`).
 {
   "id": "task-store-list-tasks",
   "title": "A task survives a killed writer, and the store lists the unfinished tasks",
-  "pr": 108,
+  "pr": 153,
   "agent": "taskstore-",
   "chat_label": "Task Store Demo",
   "workspace": "toolkit-pr-e2e",
