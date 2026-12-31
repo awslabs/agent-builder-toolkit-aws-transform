@@ -280,6 +280,8 @@ class AgentRuntimeServer(BaseServer):
         # Off-loop sync factory builds run on one dedicated thread: one at a time, as they did on
         # the event loop, so a factory need not be thread-safe (a cancelled caller cannot let the
         # next build overlap one still running), and queued builds hold no shared-pool threads.
+        # _cleanup does not shut it down: a request after a stop can set the agent up again, and
+        # that build must wait for one the stop left running.
         self._agent_build_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="agent-build"
         )
@@ -1085,9 +1087,6 @@ class AgentRuntimeServer(BaseServer):
                     # Null it so a later pass (or the idempotency guard above being bypassed)
                     # never re-stops an already-closed client.
                     self._shared_mcp_client = None
-
-            # 8. Release the agent-build thread (idempotent).
-            self._agent_build_executor.shutdown(wait=False)
 
             logger.info("Graceful shutdown completed")
 

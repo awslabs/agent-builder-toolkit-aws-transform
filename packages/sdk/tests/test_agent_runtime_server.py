@@ -2528,12 +2528,6 @@ class TestConcurrentStreaming:
         release.set()
         await server._initialization_task
 
-    async def test_cleanup_shuts_down_the_agent_build_executor(self, mock_agent_factory):
-        server = self._make_server(mock_agent_factory, streaming_config=StreamingConfig())
-        await server._cleanup()
-        with pytest.raises(RuntimeError):
-            server._agent_build_executor.submit(lambda: None)
-
     def test_shared_repo_passed_in_agent_params_only_when_on(self, mock_agent_factory):
         """conversation_repository is injected into agent params only when a shared repo
         exists (concurrent streaming); otherwise the params are unchanged."""
