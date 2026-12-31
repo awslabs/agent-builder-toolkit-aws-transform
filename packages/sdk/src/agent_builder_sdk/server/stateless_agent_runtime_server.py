@@ -33,6 +33,7 @@ from agent_builder_sdk.env_var import has_mde_environment, set_runtime_env_vars
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.mcp_client_factory import MCPClientFactory
 from agent_builder_sdk.messages.message_handler import MessageHandler
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.server.base_server import BaseServer
 from agent_builder_sdk.server.request_context import RequestContextMiddleware
@@ -268,6 +269,7 @@ class StatelessAgentRuntimeServer(BaseServer):
     async def _startup(self) -> None:
         """Unified startup logic."""
         logger.info("Starting up Agent Runtime Server...")
+        strip_tool_payloads()
 
         # Initialize agent if environment is available (MDE mode)
         if has_mde_environment():
