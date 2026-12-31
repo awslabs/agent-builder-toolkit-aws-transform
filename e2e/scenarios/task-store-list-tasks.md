@@ -108,8 +108,9 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, show me the model's tool list (it must hold task_store_check), and call task_store_check
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Build the agent
+the way the container's entrypoint does, show me the model's tool list (it must hold task_store_check), and call task_store_check
 directly two times with /kiro/.venv/bin/python. Show me the two result lines. Do not build or
 deploy yet.
 ```
@@ -135,7 +136,7 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
@@ -180,8 +181,7 @@ Do not deregister or delete anything.
 ```
 
 Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
-and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
-`GetAgentVersion` output, so the parsed reply does not show them.
+and the chat UI label from the registry's reply.
 
 ## 5. Use it in AWS Transform
 
