@@ -1,6 +1,6 @@
 # Scenario: an agent keeps an oversized tool result out of its context
 
-Verifies `ToolOutputOffloader` (PR #111) the way a partner developer would meet it: build an agent
+Verifies `ToolOutputOffloader` (PR #155) the way a partner developer would meet it: build an agent
 in Kiro whose tool returns a very large JSON result, add the offloader, deploy and register that
 agent, and use it in an AWS Transform job. The run checks that the model gets a preview and a
 reference instead of the result, and that it can read lines of the stored result in a later turn.
@@ -11,7 +11,7 @@ filled by the runner (see `e2e/README.md`).
 {
   "id": "tool-output-offloader",
   "title": "An agent keeps an oversized tool result out of its context",
-  "pr": 111,
+  "pr": 155,
   "agent": "offload-",
   "chat_label": "Offload Demo",
   "workspace": "toolkit-pr-e2e",
