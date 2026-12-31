@@ -57,6 +57,13 @@ TERMINAL_JOB_STATUSES = frozenset({"COMPLETED", "FAILED", "STOPPED"})
 DEFAULT_CALLBACK_TIMEOUT_SECONDS = 10.0
 
 
+def _check_timeout(timeout: float) -> float:
+    """Refuse None, which turns the limit off, and a value that cancels the callback before it runs."""
+    if timeout is None or not timeout > 0:
+        raise ValueError(f"timeout must be a positive number of seconds, not {timeout!r}")
+    return timeout
+
+
 async def _run_callback(name: str, callback: Callable[[], Awaitable[None]], timeout: float) -> bool:
     """Run a cleanup callback. Log an error or a timeout, and return whether it succeeded."""
     try:
@@ -143,7 +150,7 @@ class OrchAgentStopProcessor:
             timeout in it is logged and the shutdown goes on. A sync function is not supported. It
             runs, but is logged as failed. Do not block the event loop in it, because the time
             limit cannot stop a blocking call.
-        timeout: Time limit in seconds for ``on_stop``.
+        timeout: Time limit in seconds for ``on_stop``. Raises ``ValueError`` if it is not positive.
     """
 
     # Class defaults, so a subclass that does not call super().__init__() still stops.
@@ -157,7 +164,7 @@ class OrchAgentStopProcessor:
         timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS,
     ):
         self.on_stop = on_stop
-        self.timeout = timeout
+        self.timeout = _check_timeout(timeout)
 
     async def run_on_stop(self) -> None:
         """Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done."""
@@ -212,7 +219,7 @@ class JobStatusProcessor:
             running when it is called. An error or a timeout in it is logged, not raised. A sync
             function is not supported. It runs, but is logged as failed. Do not block the event
             loop in it, because the time limit cannot stop a blocking call.
-        timeout: Time limit in seconds for ``on_job_end``.
+        timeout: Time limit in seconds for ``on_job_end``. Raises ``ValueError`` if it is not positive.
     """
 
     def __init__(
@@ -221,7 +228,7 @@ class JobStatusProcessor:
         timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS,
     ):
         self.on_job_end = on_job_end
-        self.timeout = timeout
+        self.timeout = _check_timeout(timeout)
 
     async def process(self, notification: Notification) -> dict[str, str]:
         detail = notification.detail
