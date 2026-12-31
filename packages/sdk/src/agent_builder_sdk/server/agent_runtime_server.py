@@ -280,6 +280,8 @@ class AgentRuntimeServer(BaseServer):
         # Off-loop sync factory builds run on one dedicated thread: one at a time, as they did on
         # the event loop, so a factory need not be thread-safe (a cancelled caller cannot let the
         # next build overlap one still running), and queued builds hold no shared-pool threads.
+        # _cleanup does not shut it down: a request after a stop can set the agent up again, and
+        # that build must wait for one the stop left running.
         self._agent_build_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="agent-build"
         )
@@ -866,10 +868,8 @@ class AgentRuntimeServer(BaseServer):
         streaming_config = self.streaming_config
 
         async def create_streaming_agent(user_storage_dir: str) -> AnyBaseAgent:
-            # Off the event loop: a sync factory lists MCP tools and creates model clients,
-            # which would otherwise stall every live stream while a new user's agent is built.
             agent = await self._create_agent_with_storage(
-                shared_mcp_client, user_storage_dir, off_loop=True, **agent_params
+                shared_mcp_client, user_storage_dir, **agent_params
             )
             # Attach the streaming hooks the agent declares (e.g. an orchestrator persists each
             # turn back to Chat, since a stream has no return value to persist; a sub-agent
@@ -890,10 +890,11 @@ class AgentRuntimeServer(BaseServer):
         logger.info("Concurrent streaming enabled: streaming agent pool ready")
 
     async def _create_agent_with_storage(
-        self, mcp_client: MCPClient, storage_dir: str, *, off_loop: bool = False, **agent_params
+        self, mcp_client: MCPClient, storage_dir: str, **agent_params
     ) -> AnyBaseAgent:
-        """Like _create_agent but with an explicit per-user storage_dir. off_loop runs a sync
-        factory in a worker thread."""
+        """Like _create_agent but with an explicit per-user storage_dir. A sync factory runs in a
+        worker thread: it lists MCP tools and creates model clients, which on the event loop would
+        stall /ping and every live stream."""
         if self._is_async_factory(self.agent_factory):
             async_factory = cast(AsyncAgentFactory, self.agent_factory)
             return await async_factory(mcp_client, storage_dir, **agent_params)
@@ -906,8 +907,6 @@ class AgentRuntimeServer(BaseServer):
             else:
                 sync_factory_no_kwargs = cast(SyncAgentFactoryNoKwargs, self.agent_factory)
                 build = functools.partial(sync_factory_no_kwargs, mcp_client, storage_dir)
-            if not off_loop:
-                return build()
             # Run in a copy of the caller's context, as asyncio.to_thread does, so ContextVars the
             # factory reads (e.g. the request context) are still set.
             loop = asyncio.get_running_loop()
@@ -1092,9 +1091,6 @@ class AgentRuntimeServer(BaseServer):
                     # never re-stops an already-closed client.
                     self._shared_mcp_client = None
 
-            # 8. Release the agent-build thread (idempotent).
-            self._agent_build_executor.shutdown(wait=False)
-
             logger.info("Graceful shutdown completed")
 
         except Exception as e:
@@ -1104,6 +1100,7 @@ class AgentRuntimeServer(BaseServer):
         """
         Handle stop agent request for orchestrator agents.
 
+        Runs the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.
         Attempts to stop all subagents first, then stops the orchestrator agent.
         The orchestrator shutdown proceeds regardless of subagent shutdown failures.
         Each shutdown operation is retried with exponential backoff (see shutdown_with_retry).
@@ -1135,6 +1132,15 @@ class AgentRuntimeServer(BaseServer):
                     f"returning cached result for idempotent stop request: {self._stop_result}"
                 )
                 return self._stop_result
+
+            try:
+                processor = self.notification_handler.get_processor(
+                    NotificationType.ORCH_AGENT_STOP_EVENT
+                )
+                if isinstance(processor, OrchAgentStopProcessor):
+                    await processor.run_on_stop()
+            except Exception:
+                logger.exception("Agent stop callback failed")
 
             @retry(
                 stop=stop_after_attempt(3),
