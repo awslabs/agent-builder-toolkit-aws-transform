@@ -711,7 +711,7 @@ configure_logging()
 logging.getLogger("agent_builder_sdk.messages.message_handler").setLevel(logging.DEBUG)
 ```
 
-The SDK redacts credentials in the output of its `python_repl` tool, not in the results of your own tools or MCP tools. In a tool that can return a credential, pass the text through `agent_builder_sdk.util.redact.scrub()`.
+The SDK redacts credentials in the output of its `python_repl` tool, not in the results of your own tools or MCP tools. In a tool that can return a credential, return `scrub(text, env_secrets())`, both from `agent_builder_sdk.util.redact`: without `env_secrets()`, a bare value of a secret environment variable is kept.
 
 - Domain agent can be invoked locally as a Docker container
 - Workspace Id and job Id can be passed into the agent through environment variable or invocations message or send message A2A message.
