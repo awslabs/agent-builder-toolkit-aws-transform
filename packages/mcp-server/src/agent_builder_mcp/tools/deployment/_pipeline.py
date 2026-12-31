@@ -7,6 +7,7 @@ import logging
 import uuid
 
 import boto3
+from botocore.exceptions import ClientError
 
 from ..registry._client import registry_client
 from ._build import build_agent_image
@@ -174,7 +175,8 @@ def _register_with_atx(
         metadata: dict = {
             "type": "ORCHESTRATOR_AGENT" if job_orchestrator else "SUB_AGENT",
             "description": f"ATX agent: {agent_name}",
-            "ownerName": agent_name,
+            # The registry allows 64 characters in an agent name but only 30 in ownerName.
+            "ownerName": agent_name[:30],
             "ownerContactInfo": owner_contact_info,
             "ownerType": "DIRECT_AGENT",
             "customerConfigurationRequired": False,
@@ -294,12 +296,14 @@ def _register_with_atx(
 
     except Exception as e:
         logger.error(f"Registry registration error: {e}")
-        return {
+        result = {
             "success": False,
             "error": str(e),
             "error_type": type(e).__name__,
-            "hint": "Ensure AWS account is allowlisted by ATX team",
         }
+        if isinstance(e, ClientError) and e.response["Error"]["Code"] == "AccessDeniedException":
+            result["hint"] = "Ensure AWS account is allowlisted by ATX team"
+        return result
 
 
 def deploy_agent_full_pipeline(
