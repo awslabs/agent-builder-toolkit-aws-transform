@@ -6,23 +6,22 @@ import json
 
 import pytest
 
-_wrappers = pytest.importorskip("amazon.opentelemetry.distro.instrumentation.mcp._wrappers")
+# Not importorskip: if a new ADOT renames this module, CI must fail and not skip these tests.
+from amazon.opentelemetry.distro.instrumentation.mcp._wrappers import McpWrapper
+from mcp import types
+from mcp.shared.exceptions import McpError
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 
-from mcp import types  # noqa: E402
-from mcp.shared.exceptions import McpError  # noqa: E402
-from opentelemetry.sdk.trace import TracerProvider  # noqa: E402
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor  # noqa: E402
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter  # noqa: E402
-from opentelemetry.trace import StatusCode  # noqa: E402
-
-from agent_builder_sdk.observability.tool_payloads import (  # noqa: E402
+from agent_builder_sdk.observability.tool_payloads import (
     ENV_KEY_STRIP_TOOL_PAYLOADS,
     TOOL_CALL_ARGUMENTS,
     TOOL_CALL_RESULT,
     strip_tool_payloads,
 )
 
-McpWrapper = _wrappers.McpWrapper
 HELPERS = ("_set_mcp_attributes", "_set_tool_result", "_set_error_attrs")
 SECRET = "customer-secret-123"
 
