@@ -1,6 +1,6 @@
 # Scenario: the toolkit's client types match the service model
 
-Verifies the regenerated type stubs (PR #42) the way a partner developer would meet them: install
+Verifies the regenerated type stubs (PR #151) the way a partner developer would meet them: install
 the toolkit, build an agent in Kiro that compares the types package with the SDK's service model,
 deploy it, and ask it for the result in an AWS Transform job. Every prompt below is typed verbatim
 by the simulated builder. Placeholders in `{braces}` are filled by the runner (see
@@ -10,7 +10,7 @@ by the simulated builder. Placeholders in `{braces}` are filled by the runner (s
 {
   "id": "client-types",
   "title": "The toolkit's client types match the service model",
-  "pr": 42,
+  "pr": 151,
   "agent": "types-",
   "chat_label": "Client Types Demo",
   "workspace": "toolkit-pr-e2e",
