@@ -97,10 +97,13 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, show me the model's tool list (it must hold subagent_list_check), and call
-subagent_list_check directly with /kiro/.venv/bin/python, with made-up IDs, a made-up auth token and a stubbed empty
-list as the running job's answer. Show me the two lines. Do not build or deploy yet.
+Then run a local check with no AWS calls: before it imports the agent, the check script sets
+STAGE=prod and AWS_REGION=us-east-1 and patches botocore.endpoint.Endpoint.make_request to raise, so
+that no request can leave. It writes only in the agent folder or /tmp. Do not print the environment.
+Build the agent the way the container's entrypoint does, show me the model's tool list (it must hold
+subagent_list_check), and call subagent_list_check directly with /kiro/.venv/bin/python, with made-up
+IDs, a made-up auth token and a stubbed empty list as the running job's answer. Show me the two
+lines. Do not build or deploy yet.
 ```
 
 Expected: the tool list holds `subagent_list_check`. At the PR commit both lines have a count of 0
@@ -123,7 +126,7 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
@@ -168,8 +171,7 @@ Do not deregister or delete anything.
 ```
 
 Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
-and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
-`GetAgentVersion` output, so the parsed reply does not show them.
+and the chat UI label from the registry's reply.
 
 ## 5. Use it in AWS Transform
 
