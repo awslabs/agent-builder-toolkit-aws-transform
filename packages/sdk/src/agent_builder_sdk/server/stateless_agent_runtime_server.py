@@ -93,6 +93,7 @@ class StatelessAgentRuntimeServer(BaseServer):
         self.agent: Optional[AnyBaseAgent[str, AgentResult]] = None
         self.initialized = False
         self._initialization_lock = asyncio.Lock()
+        self._initialization_task: Optional[asyncio.Task] = None
         self.context: Optional[AgentRuntimeContext] = None
 
         # Set timeouts
@@ -151,7 +152,10 @@ class StatelessAgentRuntimeServer(BaseServer):
                     self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
                 )
                 if agent_status == "INVOKING":
-                    asyncio.create_task(self._wait_for_non_invoking_and_initialize())
+                    if not self._initialization_task or self._initialization_task.done():
+                        self._initialization_task = asyncio.create_task(
+                            self._wait_for_non_invoking_and_initialize()
+                        )
                     return
                 else:
                     logger.info(f"Agent status is {agent_status}, finalizing agent setup")
@@ -160,19 +164,30 @@ class StatelessAgentRuntimeServer(BaseServer):
             except Exception as e:
                 logger.warning(f"Cannot initializate agent with exception: {e}")
 
+    async def _cleanup(self) -> None:
+        """Cancel a pending background initialization: after a stop it would build the agent and
+        set it to RUNNING again."""
+        if self._initialization_task and not self._initialization_task.done():
+            logger.info("Stopping background initialization...")
+            self._initialization_task.cancel()
+            await asyncio.wait({self._initialization_task})
+
     async def _wait_for_non_invoking_and_initialize(self) -> None:
         """Wait for agent status to exit INVOKING state, then complete initialization."""
 
         assert self.context
 
-        final_status = await wait_for_agent_non_invoking(
-            self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
-        )
-        if final_status != "INVOKING":
-            # The build leaves the event loop, so a request that arrives during it must wait here.
-            async with self._initialization_lock:
-                if not self.initialized:
-                    await self._finalize_agent_setup(final_status)
+        try:
+            final_status = await wait_for_agent_non_invoking(
+                self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
+            )
+            if final_status != "INVOKING":
+                # The build leaves the event loop, so a request that arrives during it must wait here.
+                async with self._initialization_lock:
+                    if not self.initialized:
+                        await self._finalize_agent_setup(final_status)
+        except Exception:
+            logger.exception("Background initialization failed")  # the next request tries again
 
     async def _finalize_agent_setup(self, agent_status: str = "RUNNING") -> None:
         assert self.context
