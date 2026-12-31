@@ -10,7 +10,7 @@ typed verbatim by the simulated builder. Placeholders in `{braces}` are filled b
 {
   "id": "terminal-job-subagents",
   "title": "Listing subagents of an ended job gives an empty list",
-  "pr": 999999,
+  "pr": 157,
   "agent": "endjob-",
   "chat_label": "Ended Job Demo",
   "workspace": "toolkit-pr-e2e",
