@@ -26,9 +26,9 @@ runner (see `e2e/README.md`).
 ```
 
 A restore moves the live files out of the checkpoint folder and moves the checkpoint in, one
-rename at a time. The tool kills a restore before each of its 12 renames, then starts again with
-a checkpoint list call that fails, so the agent has only the files on disk. On the base commit
-the moved files stay in a folder that nothing reads again, and 11 of 12 restores lose files (the
+rename at a time. The tool kills a restore before each of the 12 renames that move files, then
+starts again with a checkpoint list call that fails, so the agent has only the files on disk. On
+the base commit the moved files stay in a folder that nothing reads again, and 11 of 12 restores lose files (the
 kill before the first rename does no harm). With the change the next start puts the files back,
 so the count is 0. No prompt holds that count, and the `logs` check reads the tool's own log line.
 
@@ -106,10 +106,12 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, show me the model's tool list (it must hold checkpoint_restore_check), and
-call checkpoint_restore_check directly once with /kiro/.venv/bin/python. Show me the result
-line. Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. The child
+processes use client=object() and the replaced store functions, so they make no AWS call. Build
+the agent the way the container's entrypoint does, show me the model's tool list (it must hold
+checkpoint_restore_check), and call checkpoint_restore_check directly once with
+/kiro/.venv/bin/python. Show me the result line. Do not build or deploy yet.
 ```
 
 Expected: the tool list holds `checkpoint_restore_check`, and the local run returns a line in the
@@ -133,7 +135,7 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
@@ -178,8 +180,7 @@ Do not deregister or delete anything.
 ```
 
 Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
-and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
-`GetAgentVersion` output, so the parsed reply does not show them.
+and the chat UI label from the registry's reply.
 
 ## 5. Use it in AWS Transform
 
