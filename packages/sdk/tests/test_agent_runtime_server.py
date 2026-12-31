@@ -2540,9 +2540,9 @@ class TestConcurrentStreaming:
         with pytest.raises(RuntimeError, match="not ready to stream"):
             await server._get_agent_for_streaming("user-1", MessageSourceType.USER)
 
-    async def test_sync_factory_runs_off_the_event_loop_only_when_asked(self, mock_agent):
-        """Per-user streaming agents are built in a worker thread so a new user's agent does not
-        block the event loop; other agents keep building on the loop as before."""
+    async def test_sync_factory_runs_off_the_event_loop(self, mock_agent):
+        """The shared agent and the per-user streaming agents are built in a worker thread, so a
+        slow factory does not block the event loop."""
         import threading
 
         built_on = []
@@ -2553,13 +2553,11 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         assert await server._create_agent(mock.Mock()) is mock_agent
-        agent = await server._create_agent_with_storage(
-            mock.Mock(), "/tmp/test_storage/u1", off_loop=True
-        )
+        agent = await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1")
 
         assert agent is mock_agent
-        assert built_on[0] == threading.get_ident()
-        assert built_on[1] != threading.get_ident()
+        assert len(built_on) == 2
+        assert threading.get_ident() not in built_on
 
     async def test_off_loop_builds_run_one_at_a_time(self, mock_agent):
         """Off-loop builds stay serialized, as on the event loop, so a factory need not be
@@ -2582,9 +2580,7 @@ class TestConcurrentStreaming:
         server = self._make_server(factory, streaming_config=StreamingConfig())
         await asyncio.gather(
             *(
-                server._create_agent_with_storage(
-                    mock.Mock(), f"/tmp/test_storage/u{i}", off_loop=True
-                )
+                server._create_agent_with_storage(mock.Mock(), f"/tmp/test_storage/u{i}")
                 for i in range(3)
             )
         )
@@ -2610,27 +2606,13 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         first = asyncio.create_task(
-            server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/a", off_loop=True)
+            server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/a")
         )
         await asyncio.sleep(0.02)
         first.cancel()
-        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/b", off_loop=True)
+        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/b")
 
         assert running["max"] == 1
-
-    async def test_pool_builds_streaming_agents_off_the_loop(self, mock_agent_factory, mock_agent):
-        server = self._make_server(mock_agent_factory, streaming_config=StreamingConfig())
-        server.context = mock.Mock(workspace_id="ws", job_id="job", agent_instance_id="ai")
-        server.mcp_client = mock.Mock()
-        build = mock.AsyncMock(return_value=mock_agent)
-        with mock.patch.object(server, "_create_agent_with_storage", build), mock.patch(
-            "agent_builder_sdk.server.agent_runtime_server.mcp_session_active",
-            return_value=True,
-        ):
-            server._setup_concurrent_streaming()
-            await server._streaming_agent_pool._create_agent("/tmp/test_storage/u1")
-
-        assert build.await_args.kwargs["off_loop"] is True
 
     async def test_off_loop_build_sees_the_callers_context(self, mock_agent):
         import contextvars
@@ -2644,7 +2626,7 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         var.set("request-1")
-        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1", off_loop=True)
+        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1")
 
         assert seen == ["request-1"]
 
@@ -2667,12 +2649,6 @@ class TestConcurrentStreaming:
         assert not server._initialization_task.cancelled()
         release.set()
         await server._initialization_task
-
-    async def test_cleanup_shuts_down_the_agent_build_executor(self, mock_agent_factory):
-        server = self._make_server(mock_agent_factory, streaming_config=StreamingConfig())
-        await server._cleanup()
-        with pytest.raises(RuntimeError):
-            server._agent_build_executor.submit(lambda: None)
 
     def test_shared_repo_passed_in_agent_params_only_when_on(self, mock_agent_factory):
         """conversation_repository is injected into agent params only when a shared repo
