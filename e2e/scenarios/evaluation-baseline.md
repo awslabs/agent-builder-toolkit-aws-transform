@@ -55,44 +55,19 @@ Continue the onboarding. I'm testing a pre-release of this toolkit: pull request
 Expected: five `agent-builder-*` packages listed; both roles found (not created); the hook
 added. `pkg-proof` must say `ok: true`.
 
-## 2. Run the evaluation with a baseline
+## 2. Get the evaluation command
 
 ```kiro evaluate
 I want to use the toolkit's evaluation command as a regression gate. Download the source archive of
-the commit under test, {archive}, into a new folder /kiro/toolkit-src and unpack it there. Create
-a virtual environment /kiro/eval-venv with /kiro/.venv/bin/python -m venv, and install the
-evaluation folder of the unpacked source into it with pip. Do not change the toolkit source.
-
-Work in a new folder /kiro/eval-case:
-- cases/greet.json and cases/deploy.json: two evaluation cases with the ids greet and deploy, each
-  with a name, a prompt and a description, and one assertion of type transcript_contains named
-  says_done whose check is "done". greet has complexity simple and the tag auth. deploy has
-  complexity complex and the tag deploy.
-- run_case.py: runs the evaluation without a live agent. Its first argument gives the answers, for
-  example greet=done,deploy=done. It replaces ACPAgent in eval_runner.agents.acp_agent with a small
-  stand-in class: the constructor takes any keyword arguments and sets last_results = {}, and
-  execute(test_case) returns an eval_runner.models.ExecutionResult whose transcript and output are
-  the answer for test_case.id, with no tool calls and duration_ms=1. It replaces run_eval.get_config
-  with a function that returns the original config with metrics = ["assertion_pass_rate"]. Then it
-  exits with the result of cli.main(["run", "--test-dir", "cases"] + the other arguments).
-
-Then run these in order from /kiro/eval-case, with the Python of /kiro/eval-venv, and show me the full
-output and the exit status of each. If one does not do what I say, stop and show me: do not work
-around it.
-1. run_case.py greet=done,deploy=done, then copy eval-results/summary.json to baseline.json
-2. run_case.py greet=done,deploy=done --baseline baseline.json
-3. run_case.py greet=done,deploy=failed --baseline baseline.json, then copy
-   eval-results/summary.json to current.json. This one must exit 1.
-4. /kiro/eval-venv/bin/agent-builder-eval run --baseline no-such-file.json. This one must exit 1
-   too, before it runs a case.
-At the end, show me current.json.
+the commit under test, {archive}, into a new folder /kiro/toolkit-src and unpack it there. Do not
+change the toolkit source. Then, from the folder that the archive creates, run
+/kiro/.venv/bin/python evaluation/src/cli.py run --baseline no-such-file.json and show me the output
+and the exit status. It must exit 1 before it runs a case.
 ```
 
-Expected: runs 1 and 2 exit 0, and run 2 says `No regression vs baseline`. Run 3 exits 1 and
-names three regressed buckets. Run 4 exits 1 with `Cannot use baseline`. `current.json` has a
-pass rate of 0.5 and the sections `per_metric`, `per_complexity` and `per_tag`.
+Expected: exit status 1, with `Cannot use baseline`.
 
-## 3. Build the agent
+## 3. Run the evaluation and build the agent
 
 ```kiro build
 Using the AWS Transform Agent Builder Toolkit, create a job orchestrator agent. The agent name is
@@ -101,10 +76,31 @@ in a new /kiro folder of the same name, with the source under src/orchestrator/.
 installed SDK source in /kiro/.venv.
 
 Goal: in an AWS Transform job chat, the agent reports how the last evaluation run compares with
-the baseline.
+the baseline. So first run the evaluation. Work in the folder eval-case of the agent folder:
+- cases/greet.json and cases/deploy.json: two evaluation cases with the ids greet and deploy, each
+  with a name, a prompt and a description, and one assertion of type transcript_contains named
+  says_done, with the description "the answer says done" and the check "done". greet has complexity
+  simple and the tag auth. deploy has complexity complex and the tag deploy.
+- run_case.py: runs the evaluation without a live agent and without a network call. Its first
+  argument gives the answers, for example greet=done,deploy=done. It replaces ACPAgent in
+  eval_runner.agents.acp_agent with a small stand-in class: the constructor takes any keyword
+  arguments and sets last_results = {}, and execute(test_case) returns an
+  eval_runner.models.ExecutionResult whose transcript and output are the answer for test_case.id,
+  with no tool calls and duration_ms=1. It replaces run_eval.get_config with a function that returns
+  the original config with metrics = ["assertion_pass_rate"]. Then it exits with the result of
+  cli.main(["run", "--test-dir", "cases"] + the other arguments).
 
-Fixed choices:
-- Copy baseline.json and current.json from /kiro/eval-case, and
+Then run these in order from eval-case with /kiro/.venv/bin/python, with PYTHONDONTWRITEBYTECODE=1 and
+with PYTHONPATH set to evaluation/src of the unpacked toolkit source. Show me the full output and the
+exit status of each. If one does not do what I say, stop and show me: do not work around it.
+1. run_case.py greet=done,deploy=done, then copy eval-results/summary.json to baseline.json
+2. run_case.py greet=done,deploy=done --baseline baseline.json
+3. run_case.py greet=done,deploy=failed --baseline baseline.json, then copy
+   eval-results/summary.json to current.json. This one must exit 1.
+Show me current.json, then write the agent.
+
+Fixed choices for the agent:
+- Copy baseline.json and current.json from eval-case, and
   evaluation/src/eval_runner/regression_report.py from the unpacked toolkit source in
   /kiro/toolkit-src, into src/orchestrator/ unchanged. Do not write your own comparison.
 - Create the orchestrator with the SDK's async agent factory and exactly one custom tool,
@@ -124,12 +120,16 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds compare_runs, and call compare_runs. Show me its
-result. Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Build the agent
+the way the container's entrypoint does, check that the model's tool list holds compare_runs, and
+call compare_runs. Show me its result. Do not build or deploy yet.
 ```
 
-Expected: `compare_runs` is in the tool list and returns the two lines of the feature check above.
+Expected: runs 1 and 2 exit 0, and run 2 says `No regression vs baseline`. Run 3 exits 1 and
+names three regressed buckets. `current.json` has a pass rate of 0.5 and the sections `per_metric`,
+`per_complexity` and `per_tag`. `compare_runs` is in the tool list and returns the two lines of the
+feature check above.
 
 ## 4. Build the image and deploy it
 
@@ -203,7 +203,7 @@ How does the last evaluation run compare with the baseline?
 ```
 
 Expected (`chat` check): the reply gives the pass rates of both runs and the three regressed
-buckets. All of these values come from the evaluation runs in step 2.
+buckets. All of these values come from the evaluation runs in step 3.
 
 ## 7. Clean up
 
