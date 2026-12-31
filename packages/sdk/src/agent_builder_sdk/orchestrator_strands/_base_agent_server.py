@@ -42,6 +42,7 @@ from agent_builder_sdk.memory.episodic_memory import EpisodicMemory
 from agent_builder_sdk.memory.file_memory_repository import FileSystemRepository
 from agent_builder_sdk.memory.memory_manager import MemoryManager
 from agent_builder_sdk.message_queue import QueueService
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.orchestrator_strands.base_orchestrator import BaseOrchestrator
 from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
     FileMultiSourceConversationRepository,
@@ -140,6 +141,9 @@ class BaseAgentServer:
             agent_evaluation_card: Evaluation configuration, used to run evaluation at the end of each agent execution.
             agent_config_override: List of overrides for agent configuration (uses default values otherwise)
         """
+        # In this process, not in the API server process: the agent and its MCP calls run here.
+        strip_tool_payloads()
+
         # Store configuration
         self.system_prompt = system_prompt
         self.custom_tools = custom_tools or []

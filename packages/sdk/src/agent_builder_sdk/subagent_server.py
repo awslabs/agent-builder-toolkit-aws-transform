@@ -25,6 +25,7 @@ from agent_builder_sdk.custom_types.orchestrator_agent_types import (
     ProcessMessageRequest,
 )
 from agent_builder_sdk.custom_types.response_types import SendMessageOutput
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.utils import (
     convert_subagent_response_to_send_message_output,
     extract_message_info,
@@ -139,6 +140,7 @@ def start_subagent_api_server(
 ):
     """Start the FastAPI server."""
     logger.info(f"Starting Subagent API server on {host}:{port}")
+    strip_tool_payloads()
 
     app.state.subagent = subagent_instance
 
