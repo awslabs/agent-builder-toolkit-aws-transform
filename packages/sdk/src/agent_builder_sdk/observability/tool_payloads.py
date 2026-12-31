@@ -4,8 +4,9 @@
 
 The MCP instrumentation of the AWS Distro for OpenTelemetry (ADOT) writes the arguments and the
 result of every tool call onto its span, and has no setting to turn that off. Tool payloads can
-hold customer data, and anyone who can read the traces can read them. Call
-:func:`strip_tool_payloads` at process start to leave them out.
+hold customer data, and anyone who can read the traces can read them. Set
+``ATX_OTEL_STRIP_TOOL_PAYLOADS=true`` to leave them out: the SDK servers call
+:func:`strip_tool_payloads` when they start.
 """
 
 import json
@@ -97,8 +98,19 @@ def strip_tool_payloads(kept_arguments: Optional[Mapping[str, Collection[str]]] 
 
     Patches the ADOT MCP instrumentation. A tool span then has no ``gen_ai.tool.call.result``
     and no ``gen_ai.tool.call.arguments``. An error span keeps its status code, ``error.type``
-    and the exception type, but not the exception message. Call it once at process start, before
-    the first MCP call. A second call does nothing.
+    and the exception type, but not the exception message.
+
+    The SDK servers call it when they start, so an agent on one of them only sets the variable.
+    Call it yourself, before the server starts and before the first MCP call, to pass
+    ``kept_arguments`` or in a process with no SDK server. A second call does nothing. It covers
+    its own process only: an instrumented Python MCP server that the agent starts as a subprocess
+    exports its payloads until it calls this function too. ``opentelemetry-instrument`` instruments
+    those servers as well, also ``agent-builder-agentic-mcp``, which does not call it: instrument
+    MCP in the code of the agent instead.
+
+    One case is not covered: an MCP server run with ``raise_exceptions=True`` (a test setting of the
+    ``mcp`` package) lets a handler exception leave the span, and OpenTelemetry then records it
+    again, with its message and stack trace.
 
     Covers the ADOT MCP spans only. Strands records the same tool input and output on its own
     spans (tool, model and event loop). To redact those, set
