@@ -1,6 +1,6 @@
 # Scenario: an evaluation run is compared with a baseline
 
-Verifies the evaluation summary and `run --baseline` (PR #68) the way a partner developer would
+Verifies the evaluation summary and `run --baseline` (PR #152) the way a partner developer would
 meet them: run a small evaluation, keep its summary as the baseline, run it again with a worse
 answer, and use an agent in an AWS Transform job to report the regression. Every prompt below is
 typed verbatim by the simulated builder. Placeholders in `{braces}` are filled by the runner (see
@@ -10,7 +10,7 @@ typed verbatim by the simulated builder. Placeholders in `{braces}` are filled b
 {
   "id": "evaluation-baseline",
   "title": "An evaluation run is compared with a baseline",
-  "pr": 68,
+  "pr": 152,
   "agent": "evalbase-",
   "chat_label": "Eval Baseline Demo",
   "workspace": "toolkit-pr-e2e",
