@@ -232,11 +232,24 @@ class TestEnvSecrets:
             "SERVICE_API_KEY": "api-key-value",
             "AUTHORIZATION_TOKEN": "bearer-value",
             "TOKEN": "plain-token-value",
+            "GITHUB_TOKEN": "github-value",
+            "SLACK_BOT_TOKEN": "slack-value",
+            "hf_token": "hf-value",
             "AUTH_TOKEN_FILE": "/tmp/token",
+            "TOKENIZERS_PARALLELISM": "false",
             "AWS_REGION": "us-east-1",
             "HOME": "/home/user",
         }
-        assert env_secrets(environ) == {SECRET, "token-value", "api-key-value", "bearer-value", "plain-token-value"}
+        assert env_secrets(environ) == {
+            SECRET,
+            "token-value",
+            "api-key-value",
+            "bearer-value",
+            "plain-token-value",
+            "github-value",
+            "slack-value",
+            "hf-value",
+        }
 
 
 class TestScrubTransferError:
