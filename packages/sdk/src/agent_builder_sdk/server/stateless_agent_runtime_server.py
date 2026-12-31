@@ -172,7 +172,10 @@ class StatelessAgentRuntimeServer(BaseServer):
             self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
         )
         if final_status != "INVOKING":
-            await self._finalize_agent_setup(final_status)
+            # The build leaves the event loop, so a request that arrives during it must wait here.
+            async with self._initialization_lock:
+                if not self.initialized:
+                    await self._finalize_agent_setup(final_status)
 
     async def _finalize_agent_setup(self, agent_status: str = "RUNNING") -> None:
         assert self.context
@@ -210,12 +213,17 @@ class StatelessAgentRuntimeServer(BaseServer):
                 "agent_instance_id": self.context.agent_instance_id,
             }
 
+            # In a worker thread: a slow factory on the event loop would stall /ping.
             if accepts_kwargs(self.agent_factory):
                 # If agent_factory has **kwargs, pass all parameters
-                self.agent = self.agent_factory(mcp_client, self.storage_dir, **agent_params)
+                self.agent = await asyncio.to_thread(
+                    self.agent_factory, mcp_client, self.storage_dir, **agent_params
+                )
             else:
                 # Fall back to original signature for backward compatibility
-                self.agent = self.agent_factory(mcp_client, self.storage_dir)
+                self.agent = await asyncio.to_thread(
+                    self.agent_factory, mcp_client, self.storage_dir
+                )
 
             # Auto-transition job from ASSESSING to EXECUTING if enabled
             if self.auto_transition_job_to_executing:
