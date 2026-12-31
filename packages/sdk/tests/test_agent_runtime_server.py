@@ -1734,17 +1734,31 @@ class TestAgentRuntimeServer:
         assert order == ["on_stop"] + ["shutdown"] * len(calls)
 
     @pytest.mark.parametrize("path", ["rpc", "event"])
-    @pytest.mark.parametrize("case", ["on_handler", "no_super", "no_super_on_stop", "raises"])
+    @pytest.mark.parametrize(
+        "case", ["on_handler", "no_super", "own_method", "own_method_no_super", "raises"]
+    )
     async def test_stop_works_with_any_registered_processor(
         self, mock_agent_factory, tmp_path, case, path
     ):
-        """A stop runs on_stop of the registered processor, and no processor stops the shutdown."""
+        """A stop runs the on_stop callback of the registered processor, and no processor stops the
+        shutdown. A subclass may have its own method named on_stop: only its own code calls it."""
         on_stop = mock.AsyncMock()
 
         class NoSuper(OrchAgentStopProcessor):
             def __init__(self):
-                if case == "no_super_on_stop":
-                    self.on_stop = on_stop
+                pass
+
+        class OwnMethod(OrchAgentStopProcessor):
+            async def on_stop(self):
+                await on_stop()
+
+            async def process(self, notification):
+                await self.on_stop()
+                return await super().process(notification)
+
+        class OwnMethodNoSuper(OwnMethod):
+            def __init__(self):
+                pass
 
         class Raises(OrchAgentStopProcessor):
             async def run_on_stop(self):
@@ -1753,7 +1767,12 @@ class TestAgentRuntimeServer:
         if case == "on_handler":
             processor = OrchAgentStopProcessor(on_stop=on_stop)
         else:
-            processor = Raises() if case == "raises" else NoSuper()
+            processor = {
+                "no_super": NoSuper,
+                "own_method": OwnMethod,
+                "own_method_no_super": OwnMethodNoSuper,
+                "raises": Raises,
+            }[case]()
         processors = {NotificationType.ORCH_AGENT_STOP_EVENT: processor}
         server = AgentRuntimeServer(
             agent_factory=mock_agent_factory,
@@ -1784,7 +1803,8 @@ class TestAgentRuntimeServer:
                 )
 
         shutdown.assert_called_once()
-        assert on_stop.await_count == (1 if case in ("on_handler", "no_super_on_stop") else 0)
+        own_method_runs = case.startswith("own_method") and path == "event"
+        assert on_stop.await_count == (1 if case == "on_handler" or own_method_runs else 0)
 
     async def test_jsonrpc_stop_goes_on_when_on_stop_hangs(self, mock_agent_factory, tmp_path):
         """A callback that never returns does not keep atx_agent/stop from stopping the agent."""

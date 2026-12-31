@@ -3186,7 +3186,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/notification/processors.py",
     "module": "agent_builder_sdk.notification.processors",
-    "docstring": "Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done.",
+    "docstring": "Run the ``on_stop`` callback if it has not run yet. A concurrent call waits until it is\ndone.",
     "signature": "async run_on_stop() -> None"
   },
   {
