@@ -108,6 +108,10 @@ def strip_tool_payloads(kept_arguments: Optional[Mapping[str, Collection[str]]] 
     those servers as well, also ``agent-builder-agentic-mcp``, which does not call it: instrument
     MCP in the code of the agent instead.
 
+    One case is not covered: an MCP server run with ``raise_exceptions=True`` (a test setting of the
+    ``mcp`` package) lets a handler exception leave the span, and OpenTelemetry then records it
+    again, with its message and stack trace.
+
     Covers the ADOT MCP spans only. Strands records the same tool input and output on its own
     spans (tool, model and event loop). To redact those, set
     ``OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_unredacted_attributes=`` before the process starts, on a
