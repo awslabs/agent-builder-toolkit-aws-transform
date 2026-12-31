@@ -518,6 +518,7 @@ def deploy_agent_full_pipeline(
                     phases["register"] = {
                         "success": False,
                         "error": register_result.get("error"),
+                        "hint": register_result.get("hint"),
                         "warning": "Agent deployed successfully but registry registration failed",
                     }
                     logger.warning(f"Registry registration failed: {register_result.get('error')}")
