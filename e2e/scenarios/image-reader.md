@@ -1,6 +1,6 @@
 # Scenario: an agent reads image files and its tool results keep images within the model's limits
 
-Verifies the `image_reader` tool and `ImageBlockGuardHook` (PR #114) the way a partner developer
+Verifies the `image_reader` tool and `ImageBlockGuardHook` (PR #147) the way a partner developer
 would meet them: find them in the toolkit docs, build an agent in Kiro that gets `image_reader`
 through `custom_tools` and the hook on its orchestrator, deploy and register that agent, and use
 it in an AWS Transform job. The agent has two small tools of its own: one draws a card with Pillow
@@ -14,7 +14,7 @@ the runner (see `e2e/README.md`).
 {
   "id": "image-reader",
   "title": "An agent reads image files and its tool results keep images within the model's limits",
-  "pr": 114,
+  "pr": 147,
   "agent": "imgread-",
   "chat_label": "Image Reader Demo",
   "workspace": "toolkit-pr-e2e",
