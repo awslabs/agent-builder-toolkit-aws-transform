@@ -29,9 +29,9 @@ def check(text):
     assert len(metas) == 1, "exactly one ```json scenario block"
     meta = json.loads(metas[0])
     assert REQUIRED <= meta.keys(), f"missing keys: {REQUIRED - meta.keys()}"
-    # The registry allows 30 characters for the owner name, and the toolkit sends the agent name as
-    # the owner name: 12 for the account ID and a few for the runner's own suffix leave 11 here.
-    assert re.fullmatch(r"[a-z0-9-]{1,10}-", meta["agent"]), "agent is a lowercase prefix of at most 11 characters, ending in '-' (the runner appends the account ID)"
+    # The registry allows 64 characters for an agent name: 12 for the account ID and a few for the
+    # runner's own suffix leave room for 40 here.
+    assert re.fullmatch(r"[a-z0-9-]{1,39}-", meta["agent"]), "agent is a lowercase prefix of at most 40 characters, ending in '-' (the runner appends the account ID)"
     blocks = BLOCK.findall(text)
     names = [n for _, n, _ in blocks]
     assert len(names) == len(set(names)), "block names are unique"
@@ -96,7 +96,7 @@ def test_feature_check_accepted(checks):
     ({"chat": {"ask": {"has": ["pip install"]}}}, r"prompt \['install'\]"),
     ({"chat": {"ask": OK}, "logs": {"ask": OK}}, "logs: has and/or lacks"),  # logs takes no block names
     ({"chat": {"ask": OK}, "logs": {"has": ["Deregister"]}}, r"logs: .* prompt \['cleanup'\]"),
-    ({"agent": "abcdefghijk-", "chat": {"ask": OK}}, "at most 11"),  # 12 characters
+    ({"agent": "a" * 40 + "-", "chat": {"ask": OK}}, "at most 40"),  # 41 characters
 ])
 def test_feature_check_rejected(checks, error):
     with pytest.raises(AssertionError, match=error):
