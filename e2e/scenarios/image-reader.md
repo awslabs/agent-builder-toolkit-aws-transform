@@ -98,7 +98,7 @@ Fixed choices:
 - Tool render_banner (no input): with Pillow, draw a white 8200x2000 RGB image with str(409 * 211)
   in black, centred, in Pillow's default font at size 1500, and return it as a raw PNG image block
   of the tool result (format "png", the PNG bytes as the source bytes), with no text block and no
-  file. The tool's name, docstring and description must not hold the number or the expression that
+  file: the tool returns {"status": "success", "content": [<the image block>]}. The tool's name, docstring and description must not hold the number or the expression that
   makes it; describe the tool only as drawing a banner.
 - The entrypoint calls the SDK's configure_logging(), so the hook's own log lines reach
   CloudWatch, then runs AgentRuntimeServer with delayed_timeout=3600.
@@ -145,7 +145,7 @@ atx-agent-builder):
   privileged mode on. Do not create or change any IAM role or policy.
 - The buildspec logs in to ECR, creates the repository
   aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
-  for linux/arm64, and pushes the :latest tag.
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
 - Start the build and wait for SUCCEEDED.
 Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
 AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact

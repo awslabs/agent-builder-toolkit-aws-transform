@@ -219,11 +219,12 @@ from agent_builder_sdk.orchestrator_strands.hooks.image_block_guard import Image
 from agent_builder_sdk.orchestrator_strands.tools import image_reader
 
 
-def agent_factory(mcp_client):
+def agent_factory(mcp_client, storage_dir):
     orchestrator = create_default_orchestrator(
         mcp_client=mcp_client,
         system_prompt="Your custom system prompt here",
         custom_tools=[image_reader],
+        storage_dir=storage_dir,
     )
     orchestrator.hooks.add_hook(ImageBlockGuardHook())
     return orchestrator
