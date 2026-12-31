@@ -3,7 +3,11 @@
 """Unit tests for deployment tools."""
 
 import json
+from importlib.resources import files
 from unittest.mock import MagicMock, patch
+
+import pytest
+from botocore.exceptions import ClientError
 
 from agent_builder_mcp.tools.deployment._build import (
     build_agent_image,
@@ -23,6 +27,7 @@ from agent_builder_mcp.tools.deployment._pipeline import (
 MODULE_BUILD = "agent_builder_mcp.tools.deployment._build"
 MODULE_DEPLOY = "agent_builder_mcp.tools.deployment._deploy"
 MODULE_PIPELINE = "agent_builder_mcp.tools.deployment._pipeline"
+KNOWLEDGE_DATA = files("agent_builder_mcp.knowledge") / "data"
 
 
 # --- Platform Detection Tests ---
@@ -949,6 +954,50 @@ class TestRegisterWithAtx:
         assert config["inputPayloadSchema"] == {}
         assert config["outputPayloadSchema"] == {}
         assert config["objectiveNegotiationPrompt"] == ""
+
+    @staticmethod
+    def _register(agent_name="test-agent", register_error=None):
+        """Register with a mocked registry client; return the result and that client."""
+        mock_client = MagicMock()
+        mock_client.exceptions.ConflictException = type("ConflictException", (Exception,), {})
+        mock_client.register_agent.side_effect = register_error
+        with patch(f"{MODULE_PIPELINE}.registry_client", return_value=mock_client):
+            with patch(f"{MODULE_PIPELINE}.boto3"):
+                result = _register_with_atx(
+                    agent_name=agent_name,
+                    agent_version="1.0.0",
+                    runtime_arn="arn:test",
+                    access_role_arn="arn:test",
+                    registry_endpoint="https://test",
+                    owner_contact_info="ops@example.com",
+                )
+        return result, mock_client
+
+    @pytest.mark.parametrize("length", [30, 31, 64])
+    def test_owner_name_fits_the_registry_limit(self, length):
+        """ownerName stays within the registry model's limit; the agent name is not shortened."""
+        shapes = json.loads((KNOWLEDGE_DATA / "registry_api.json").read_text())["shapes"]
+        limit = shapes["RegisterAgentMetadataOwnerNameString"]["max"]
+        agent_name = "a" * length
+
+        result, mock_client = self._register(agent_name)
+
+        assert result["success"] is True
+        sent = mock_client.register_agent.call_args.kwargs
+        assert sent["name"] == agent_name
+        assert sent["metadata"]["ownerName"] == agent_name[:limit]
+
+    @pytest.mark.parametrize(
+        ("code", "has_hint"), [("AccessDeniedException", True), ("ValidationException", False)]
+    )
+    def test_allowlist_hint_only_for_access_denied(self, code, has_hint):
+        error = ClientError({"Error": {"Code": code, "Message": "no"}}, "RegisterAgent")
+
+        result, _ = self._register(register_error=error)
+
+        assert result["success"] is False
+        assert code in result["error"]
+        assert ("hint" in result) is has_hint
 
 
 # --- MCP Registration Tests ---

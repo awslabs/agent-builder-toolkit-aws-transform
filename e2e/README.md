@@ -48,7 +48,7 @@ earliest 10 minutes after you ask for it, and later while other runs use all bui
 Copy `scenarios/a2ui-surfaces.md`. A scenario is plain Markdown that a person can follow too:
 
 - One ```` ```json scenario ```` block: `id`, `title`, `pr`, `agent` (a lowercase prefix of at
-  most 11 characters ending in `-`; the runner appends the account ID), `chat_label`, `workspace`,
+  most 40 characters ending in `-`; the runner appends the account ID), `chat_label`, `workspace`,
   `job`, and the feature check: `surface` or `chat` (or both), and optionally `logs`.
   - `surface`: an A2UI surface that the job chat must render (`component`, `text`, `suggestions`).
   - `chat`: `{"<web block name>": {"has": [...], "lacks": [...]}}`. The text that the agent adds

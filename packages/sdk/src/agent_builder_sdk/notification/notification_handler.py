@@ -39,6 +39,10 @@ class NotificationHandler:
         self._processors[notification_type] = processor
         logger.info(f"Registered {processor.__class__.__name__} for {notification_type.value}")
 
+    def get_processor(self, notification_type: NotificationType) -> NotificationProcessor | None:
+        """Return the processor registered for a notification type, or None."""
+        return self._processors.get(notification_type)
+
     async def handle_notification(self, request: dict[str, str]) -> dict[str, str]:
         """Handle notification invocations from the platform.
 
@@ -54,7 +58,7 @@ class NotificationHandler:
             notification = Notification.from_dict(request)
 
             # Run the registered processor for this notification type
-            if processor := self._processors.get(notification.notification_type):
+            if processor := self.get_processor(notification.notification_type):
                 return await processor.process(notification)
             else:
                 logger.info(f"No processor registered for {notification.notification_type.value}")
