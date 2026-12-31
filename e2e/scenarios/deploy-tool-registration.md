@@ -1,6 +1,6 @@
 # Scenario: the toolkit's deploy tool registers an agent that a job can use
 
-Verifies PR #999999 the way a partner developer would meet it: build a plain agent in Kiro, deploy
+Verifies PR #159 the way a partner developer would meet it: build a plain agent in Kiro, deploy
 and register it with one call of the toolkit's MCP tool `deploy_agent_full_pipeline`, and chat with
 it in an AWS Transform job. Every prompt below is typed verbatim by the simulated builder.
 Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
@@ -9,7 +9,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 {
   "id": "deploy-tool-registration",
   "title": "The toolkit's deploy tool registers an agent that a job can use",
-  "pr": 999999,
+  "pr": 159,
   "agent": "deptool-",
   "chat_label": "Deploy Tool Demo",
   "workspace": "toolkit-pr-e2e",
