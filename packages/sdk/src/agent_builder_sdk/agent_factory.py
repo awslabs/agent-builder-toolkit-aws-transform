@@ -438,7 +438,7 @@ def create_default_orchestrator_with_subagent(
     - Conversation tracking across multiple sources
     - Memory tools for agent self-reflection
     - Lifecycle hooks for conversation and memory events
-    - Subagent tools for communication and discovery (mocked)
+    - Subagent tools for communication and discovery
 
     If your application has a running asyncio event loop, then use
     create_default_async_orchestrator_with_subagent instead. See BaseOrchestrator's documentation.
@@ -515,7 +515,7 @@ def create_default_async_orchestrator_with_subagent(
     - Conversation tracking across multiple sources
     - Memory tools for agent self-reflection
     - Lifecycle hooks for conversation and memory events
-    - Subagent tools for communication and discovery (mocked)
+    - Subagent tools for communication and discovery
     - Agent skills support via Strands AgentSkills plugin (when enable_skills=True)
     - Experimental code execution support (when enable_code_execution=True)
 
