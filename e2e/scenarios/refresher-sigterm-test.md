@@ -52,7 +52,17 @@ Continue the onboarding. I'm testing a pre-release of this toolkit: pull request
 Expected: five `agent-builder-*` packages listed; both roles found (not created); the hook
 added. `pkg-proof` must say `ok: true`.
 
-## 2. Build the agent
+## 2. Get the toolkit's own test
+
+```kiro source
+I want to use one of the toolkit's own tests in an agent. Download the source archive of the commit
+under test, {archive}, into a new folder /kiro/toolkit-src and unpack it there. Show me the path of
+packages/sdk/tests/test_auth_token_refresher.py in it. Change nothing in the source.
+```
+
+Expected: the path of the test file in the unpacked folder.
+
+## 3. Build the agent
 
 ```kiro build
 Using the AWS Transform Agent Builder Toolkit, create a job orchestrator agent. The agent name is
@@ -64,9 +74,8 @@ Goal: in an AWS Transform job chat, the agent shows whether the SDK's own test n
 token refresher child no longer resets its SIGTERM handler.
 
 Fixed choices:
-- Download the source archive of the commit under test, {archive}, into a new folder
-  /kiro/toolkit-src and unpack it there. Copy packages/sdk/tests/test_auth_token_refresher.py from
-  it into src/orchestrator/ unchanged. Do not write or change a test.
+- Copy packages/sdk/tests/test_auth_token_refresher.py from the unpacked toolkit source in
+  /kiro/toolkit-src into src/orchestrator/ unchanged. Do not write or change a test.
 - Create the orchestrator with the SDK's async agent factory, on BedrockModel
   "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config with
   read_timeout=900. Add one custom tool and no MCP clients.
@@ -97,16 +106,17 @@ Fixed choices:
   so the image needs no git), and then pytest==9.2.0:
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, show me the model's tool list (it must hold sigterm_test_check), and call
-sigterm_test_check directly once with /kiro/.venv/bin/python. Show me the result line as it is,
-also when a count is not what you expect. Do not build or deploy yet.
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Build the agent
+the way the container's entrypoint does, show me the model's tool list (it must hold
+sigterm_test_check), and call sigterm_test_check directly once with /kiro/.venv/bin/python. Show me
+the result line as it is, also when a count is not what you expect. Do not build or deploy yet.
 ```
 
 Expected: the tool list holds `sigterm_test_check`, and the local run returns the line with one
 passed test on the installed SDK and one failed test on the copy.
 
-## 3. Build the image and deploy it
+## 4. Build the image and deploy it
 
 ```kiro deploy
 Build and deploy my agent to Amazon Bedrock AgentCore in us-east-1. The agent name is {agent}
@@ -137,7 +147,7 @@ Show the runtime's network mode and environment variables.
 Expected: build SUCCEEDED, runtime READY, network mode `PUBLIC`, `REGION=us-east-1`,
 `STAGE=prod`.
 
-## 4. Register the agent
+## 5. Register the agent
 
 ```kiro register
 Register and publish my agent in AWS Transform as a job orchestrator. The agent name is
@@ -168,10 +178,9 @@ Do not deregister or delete anything.
 ```
 
 Expected: `success: true`, version 1.0.0 `ACTIVE`. The runner's account check reads jobOrchestrator
-and the chat UI label from the raw registry reply: the SDK's service model has neither field in the
-`GetAgentVersion` output, so the parsed reply does not show them.
+and the chat UI label from the registry's reply.
 
-## 5. Use it in AWS Transform
+## 6. Use it in AWS Transform
 
 Sign in to the console, enable and open the AWS Transform web app, create the workspace, create a
 job with the **{chat_label}** agent and rename it, then send the message below. A first reply that
@@ -185,7 +194,7 @@ Run the SIGTERM test check and show me its result line.
 Expected (`chat` check): the reply is the tool's line: the test passes with the reset and fails
 without it. Then the `logs` check: the agent's log has the same line from the tool.
 
-## 6. Clean up
+## 7. Clean up
 
 Stop the job, delete the workspace, then:
 
