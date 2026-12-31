@@ -87,8 +87,9 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does, check that the model's tool list holds check_types, and call check_types. Show me its result,
+Then run a local check with no AWS calls: the check script first patches
+botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. Build the agent
+the way the container's entrypoint does, check that the model's tool list holds check_types, and call check_types. Show me its result,
 whatever it is. Do not build or deploy yet.
 ```
 
