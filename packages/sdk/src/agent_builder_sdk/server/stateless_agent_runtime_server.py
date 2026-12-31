@@ -67,7 +67,8 @@ class StatelessAgentRuntimeServer(BaseServer):
         Initialize the Stateless Agent Runtime Server.
 
         Args:
-            agent_factory: Factory function for creating custom agents (required)
+            agent_factory: Factory function for creating custom agents (required). A sync factory runs
+                in a worker thread, so ``asyncio.get_running_loop()`` fails in it.
             host: Server host address
             port: Server port
             binary_location: Path to the MCP binary for tool integration

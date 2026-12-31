@@ -155,7 +155,9 @@ class AgentRuntimeServer(BaseServer):
         Initialize the Agent Runtime Server.
 
         Args:
-            agent_factory: Factory function for creating custom agents (required)
+            agent_factory: Factory function for creating custom agents (required). A sync factory runs
+                in a worker thread, so ``asyncio.get_running_loop()`` fails in it; use an async
+                factory if it needs the event loop.
             host: Server host address
             port: Server port
             storage_dir: Base directory for all agent runtime data
