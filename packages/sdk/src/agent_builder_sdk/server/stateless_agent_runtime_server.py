@@ -34,6 +34,7 @@ from agent_builder_sdk.heartbeat import HeartbeatService
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.mcp_client_factory import MCPClientFactory
 from agent_builder_sdk.messages.message_handler import MessageHandler
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.server.base_server import BaseServer
 from agent_builder_sdk.server.request_context import RequestContextMiddleware
@@ -67,7 +68,8 @@ class StatelessAgentRuntimeServer(BaseServer):
         Initialize the Stateless Agent Runtime Server.
 
         Args:
-            agent_factory: Factory function for creating custom agents (required)
+            agent_factory: Factory function for creating custom agents (required). A sync factory runs
+                in a worker thread, so ``asyncio.get_running_loop()`` fails in it.
             host: Server host address
             port: Server port
             binary_location: Path to the MCP binary for tool integration
@@ -93,6 +95,7 @@ class StatelessAgentRuntimeServer(BaseServer):
         self.agent: Optional[AnyBaseAgent[str, AgentResult]] = None
         self.initialized = False
         self._initialization_lock = asyncio.Lock()
+        self._initialization_task: Optional[asyncio.Task] = None
         self.context: Optional[AgentRuntimeContext] = None
 
         # Set timeouts
@@ -154,7 +157,10 @@ class StatelessAgentRuntimeServer(BaseServer):
                     self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
                 )
                 if agent_status == "INVOKING":
-                    asyncio.create_task(self._wait_for_non_invoking_and_initialize())
+                    if not self._initialization_task or self._initialization_task.done():
+                        self._initialization_task = asyncio.create_task(
+                            self._wait_for_non_invoking_and_initialize()
+                        )
                     return
                 else:
                     logger.info(f"Agent status is {agent_status}, finalizing agent setup")
@@ -163,19 +169,34 @@ class StatelessAgentRuntimeServer(BaseServer):
             except Exception as e:
                 logger.warning(f"Cannot initializate agent with exception: {e}")
 
+    async def _cleanup(self) -> None:
+        """Runs on a stop request and on server shutdown. Cancel a pending background initialization
+        (after a stop it would build the agent and set it to RUNNING again), then stop the heartbeat.
+        """
+        self._cleanup_started = True
+        if self._initialization_task and not self._initialization_task.done():
+            logger.info("Stopping background initialization...")
+            self._initialization_task.cancel()
+            await asyncio.wait({self._initialization_task})
+        if self.heartbeat_service:
+            await self.heartbeat_service.stop()
+
     async def _wait_for_non_invoking_and_initialize(self) -> None:
         """Wait for agent status to exit INVOKING state, then complete initialization."""
 
         assert self.context
 
-        final_status = await wait_for_agent_non_invoking(
-            self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
-        )
-        if final_status != "INVOKING":
-            # The build leaves the event loop, so a request that arrives during it must wait here.
-            async with self._initialization_lock:
-                if not self.initialized:
-                    await self._finalize_agent_setup(final_status)
+        try:
+            final_status = await wait_for_agent_non_invoking(
+                self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
+            )
+            if final_status != "INVOKING":
+                # The build leaves the event loop, so a request that arrives during it must wait here.
+                async with self._initialization_lock:
+                    if not self.initialized:
+                        await self._finalize_agent_setup(final_status)
+        except Exception:
+            logger.exception("Background initialization failed")  # the next request tries again
 
     async def _finalize_agent_setup(self, agent_status: str = "RUNNING") -> None:
         assert self.context
@@ -250,7 +271,7 @@ class StatelessAgentRuntimeServer(BaseServer):
 
             # Start heartbeat service (opt-in based on agent's MonitoringType).
             # Setup can run twice here (INVOKING poller + a later request); start one loop only.
-            # Setup can also end after _cleanup ran (a stop request during the INVOKING wait);
+            # Setup can also run after _cleanup (a request that comes after a stop);
             # a heartbeat started then would run until the server shuts down.
             if self.heartbeat_service is None and not self._cleanup_started:
                 self.heartbeat_service = HeartbeatService(self.context)
@@ -278,15 +299,10 @@ class StatelessAgentRuntimeServer(BaseServer):
         yield
         await self._cleanup()
 
-    async def _cleanup(self) -> None:
-        """Stop the heartbeat. Runs on a stop request and on server shutdown."""
-        self._cleanup_started = True
-        if self.heartbeat_service:
-            await self.heartbeat_service.stop()
-
     async def _startup(self) -> None:
         """Unified startup logic."""
         logger.info("Starting up Agent Runtime Server...")
+        strip_tool_payloads()
 
         # Initialize agent if environment is available (MDE mode)
         if has_mde_environment():

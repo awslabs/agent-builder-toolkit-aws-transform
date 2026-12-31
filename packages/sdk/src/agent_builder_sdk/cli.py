@@ -47,6 +47,7 @@ from agent_builder_sdk.memory.episodic_memory import EpisodicMemory
 from agent_builder_sdk.memory.file_memory_repository import FileSystemRepository
 from agent_builder_sdk.memory.memory_manager import MemoryManager
 from agent_builder_sdk.message_queue import QueueService
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.orchestrator_strands.base_orchestrator import BaseOrchestrator
 from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
     FileMultiSourceConversationRepository,
@@ -546,6 +547,7 @@ async def main():
     """Main entry point."""
     parser = create_parser()
     args = parser.parse_args()
+    strip_tool_payloads()
 
     # Initialize auth-token refresher so auto-token would be immediately available for boto client and MCP
     logging.info(
