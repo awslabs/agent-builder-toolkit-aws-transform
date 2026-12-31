@@ -9,7 +9,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 {
   "id": "discover-subagents",
   "title": "discover_subagents finds a registered subagent",
-  "pr": 75,
+  "pr": 154,
   "agent": "disco-",
   "chat_label": "Subagent Finder",
   "workspace": "toolkit-pr-e2e",
