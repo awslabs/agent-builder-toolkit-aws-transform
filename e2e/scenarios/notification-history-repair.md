@@ -1,6 +1,6 @@
 # Scenario: a notification turn that stopped inside a tool does not break the user's chat
 
-Verifies the notification history repair (PR #107) the way a partner developer would meet it: build
+Verifies the notification history repair (PR #148) the way a partner developer would meet it: build
 an agent in Kiro whose job history holds a platform notification turn that stopped inside a tool,
 deploy and register it, and chat with it in an AWS Transform job. Every prompt below is typed
 verbatim by the simulated builder. Placeholders in `{braces}` are filled by the runner (see
@@ -15,7 +15,7 @@ answer comes. With it, the SDK adds an error result to the loaded history.
 {
   "id": "notification-history-repair",
   "title": "A notification turn that stopped inside a tool does not break the user's chat",
-  "pr": 107,
+  "pr": 148,
   "agent": "notifrep-",
   "chat_label": "Notification Repair Demo",
   "workspace": "toolkit-pr-e2e",
