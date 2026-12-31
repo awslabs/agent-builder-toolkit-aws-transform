@@ -1,7 +1,7 @@
 # Scenario: an orchestrator from the factory uses a plugin and leaves tools off
 
 Verifies the `plugins` and `excluded_tool_names` arguments of the async orchestrator factories
-(PR #106) the way a partner developer would meet them: find them in the toolkit docs, build an
+(PR #158) the way a partner developer would meet them: find them in the toolkit docs, build an
 agent with them in Kiro, deploy and register that agent, and use it in an AWS Transform job. Every
 prompt below is typed verbatim by the simulated builder. Placeholders in `{braces}` are filled by
 the runner (see `e2e/README.md`).
@@ -10,7 +10,7 @@ the runner (see `e2e/README.md`).
 {
   "id": "factory-plugins",
   "title": "An orchestrator from the factory uses a plugin and leaves tools off",
-  "pr": 106,
+  "pr": 158,
   "agent": "plugins-",
   "chat_label": "Plugin Demo",
   "workspace": "toolkit-pr-e2e",
