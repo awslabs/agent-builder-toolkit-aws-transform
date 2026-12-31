@@ -232,6 +232,8 @@ def _register_with_atx(
                     "legacyTaskLink": False,
                     "webAppV2": True,
                     "legacyRestartable": False,
+                    # Required by the registry. False: users cannot chat after the job ended.
+                    "allowChatWhenJobTerminated": False,
                     "extensions": [
                         {
                             "name": "Agent Provider",
