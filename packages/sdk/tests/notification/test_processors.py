@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for notification processors."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from agent_builder_sdk.custom_types.notification_types import (
     AgentStatusChangeDetail,
     HitlTaskStatus,
     HitlTaskStatusChangeDetail,
+    JobStatusChangeDetail,
     Notification,
     NotificationType,
     OrchAgentStopEventDetail,
@@ -18,6 +20,7 @@ from agent_builder_sdk.custom_types.notification_types import (
 from agent_builder_sdk.message_queue.interface import RequestPriority
 from agent_builder_sdk.notification.processors import (
     HitlTaskProcessor,
+    JobStatusProcessor,
     OrchAgentStopProcessor,
     SubagentStatusChangeProcessor,
 )
@@ -319,3 +322,128 @@ class TestProcessorInitialization:
         processor_with_notifier = SubagentStatusChangeProcessor(notifier=mock_notifier)
         assert processor_with_notifier.notifier == mock_notifier
         assert processor_with_notifier.queue is None
+
+
+def _stop_notification() -> Notification:
+    detail = OrchAgentStopEventDetail(
+        workspace_id="workspace-789",
+        job_id="job-101",
+        orch_agent_instance_id="orch-agent-202",
+        new_status=AgentInstanceStatus.STOPPED,
+    )
+    return Notification(notification_type=NotificationType.ORCH_AGENT_STOP_EVENT, detail=detail)
+
+
+def _job_notification(new_status: str) -> Notification:
+    detail = JobStatusChangeDetail(old_status="EXECUTING", new_status=new_status)
+    return Notification(notification_type=NotificationType.JOB_STATUS_CHANGE, detail=detail)
+
+
+async def _hang(*_args) -> None:
+    await asyncio.Event().wait()
+
+
+async def _hang_when_cancelled() -> None:
+    try:
+        await _hang()
+    finally:
+        await _hang()
+
+
+async def _cancelled() -> None:
+    raise asyncio.CancelledError
+
+
+@patch("agent_builder_sdk.notification.processors.get_subagent_instances", return_value=[])
+@patch("agent_builder_sdk.notification.processors.shutdown_base_orchestrator_agent_instance")
+class TestOrchAgentStopCallback:
+    """The on_stop callback of OrchAgentStopProcessor."""
+
+    async def test_callback_runs_before_shutdown(self, mock_shutdown_orch, _):
+        order = []
+        mock_shutdown_orch.side_effect = lambda: order.append("shutdown")
+
+        async def on_stop():
+            order.append("on_stop")
+
+        await OrchAgentStopProcessor(on_stop=on_stop).process(_stop_notification())
+
+        assert order == ["on_stop", "shutdown"]
+
+    async def test_callback_error_does_not_block_shutdown(self, mock_shutdown_orch, _):
+        on_stop = AsyncMock(side_effect=RuntimeError("boom"))
+
+        result = await OrchAgentStopProcessor(on_stop=on_stop).process(_stop_notification())
+
+        on_stop.assert_awaited_once()
+        mock_shutdown_orch.assert_called_once()
+        assert result["message"] == "Stopped the orchestration agent and 0 subagent(s)"
+
+    @pytest.mark.parametrize("on_stop", [_hang, _hang_when_cancelled, _cancelled])
+    async def test_callback_without_result_does_not_block_shutdown(
+        self, mock_shutdown_orch, _, on_stop, caplog
+    ):
+        processor = OrchAgentStopProcessor(on_stop=on_stop, timeout=0.01)
+
+        await asyncio.wait_for(processor.process(_stop_notification()), timeout=5)
+
+        mock_shutdown_orch.assert_called_once()
+        assert "Agent stop callback failed" in caplog.text
+
+    async def test_callback_skipped_for_invalid_detail(self, mock_shutdown_orch, _):
+        on_stop = AsyncMock()
+        notification = _job_notification("COMPLETED")
+
+        await OrchAgentStopProcessor(on_stop=on_stop).process(notification)
+
+        on_stop.assert_not_awaited()
+        mock_shutdown_orch.assert_not_called()
+
+
+class TestJobStatusProcessor:
+    """Test cases for JobStatusProcessor."""
+
+    @pytest.mark.parametrize("status", ["COMPLETED", "FAILED", "STOPPED"])
+    async def test_terminal_status_runs_callback(self, status):
+        on_job_end = AsyncMock()
+
+        result = await JobStatusProcessor(on_job_end=on_job_end).process(_job_notification(status))
+
+        on_job_end.assert_awaited_once_with(status)
+        assert result == {"message": f"Job {status}: job end processed"}
+
+    @pytest.mark.parametrize("status", ["EXECUTING", "STOPPING"])
+    async def test_non_terminal_status_skips_callback(self, status):
+        on_job_end = AsyncMock()
+
+        result = await JobStatusProcessor(on_job_end=on_job_end).process(_job_notification(status))
+
+        on_job_end.assert_not_awaited()
+        assert result == {"message": "No processing needed"}
+
+    async def test_callback_error_is_logged_not_raised(self):
+        on_job_end = AsyncMock(side_effect=RuntimeError("boom"))
+
+        result = await JobStatusProcessor(on_job_end=on_job_end).process(
+            _job_notification("FAILED")
+        )
+
+        assert result == {"message": "Job FAILED: job end callback failed"}
+
+    async def test_callback_that_hangs_is_logged_like_an_error(self, caplog):
+        processor = JobStatusProcessor(on_job_end=_hang, timeout=0.01)
+
+        result = await asyncio.wait_for(processor.process(_job_notification("FAILED")), timeout=5)
+
+        assert result == {"message": "Job FAILED: job end callback failed"}
+        assert "Job end callback failed" in caplog.text
+
+    async def test_without_callback(self):
+        result = await JobStatusProcessor().process(_job_notification("COMPLETED"))
+
+        assert result == {"message": "Job COMPLETED: job end processed"}
+
+    async def test_invalid_detail(self):
+        result = await JobStatusProcessor().process(_stop_notification())
+
+        assert result == {"message": "Invalid job status notification detail"}

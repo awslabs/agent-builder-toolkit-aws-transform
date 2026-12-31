@@ -493,17 +493,16 @@ class BaseServer(ABC):
         @self.app.get("/ping")
         async def ping():
             """
-            Returns a status code indicating your agent's health. If your agent needs to process background tasks,
-            you can indicate it with the /ping status. If the ping status is HealthyBusy,
-            the runtime session is considered active.
+            Returns the health of the agent. The status is HealthyBusy until a stop request, also when the
+            agent is idle: AgentCore keeps a HealthyBusy session alive and ends a session that stays Healthy
+            for the idle timeout.
 
             ref: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-service-contract.html
             :return:
                 status:
                     Healthy - System is ready to accept new work
                     HealthyBusy - System is operational but currently busy with async tasks
-                time_of_last_update
-                    Used to determine how long the system has been in its current state
+                The optional time_of_last_update is omitted: AgentCore then tracks status changes itself.
             """
             return {"status": "Healthy" if self.stop_requested else "HealthyBusy"}
 
