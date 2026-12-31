@@ -400,6 +400,13 @@ class TestOrchAgentStopCallback:
         mock_shutdown_orch.assert_not_called()
 
 
+@pytest.mark.parametrize("processor", [OrchAgentStopProcessor, JobStatusProcessor])
+@pytest.mark.parametrize("timeout", [None, 0, -1, float("nan")])
+def test_callback_timeout_must_be_positive(processor, timeout):
+    with pytest.raises(ValueError, match="timeout must be a positive number"):
+        processor(timeout=timeout)
+
+
 class TestJobStatusProcessor:
     """Test cases for JobStatusProcessor."""
 

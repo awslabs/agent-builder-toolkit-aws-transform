@@ -122,7 +122,8 @@ _PEM_RE = re.compile(
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more
     characters replaced by ``<redacted>``. Longer secrets go first, so a secret that holds a
-    shorter one is removed whole."""
+    shorter one is removed whole. To redact credentials in the result of your own tool, return
+    ``scrub(text, env_secrets())``."""
     for secret in sorted((s for s in secrets if s and len(s) >= _MIN_SECRET_LEN), key=len, reverse=True):
         text = text.replace(secret, REDACTED)
     # Before the named values: PRIVATE_KEY= takes only the first line.
@@ -132,9 +133,9 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
 
 def env_secrets(environ: Optional[Any] = None) -> Set[str]:
     """Return the values of environment variables whose names say they hold a secret
-    (AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, ..._API_KEY, ..._PASSWORD)."""
+    (AWS_SECRET_ACCESS_KEY, ..._API_KEY, ..._PASSWORD, any name that ends in TOKEN)."""
     environ = os.environ if environ is None else environ
-    return {value for name, value in environ.items() if re.fullmatch(rf"{_SECRET_NAME}|token", name, re.IGNORECASE)}
+    return {value for name, value in environ.items() if re.fullmatch(rf"{_SECRET_NAME}|.*token", name, re.IGNORECASE)}
 
 
 # A presigned URL is a bearer credential: its signature, tokens and key id go, and the Signature of the
