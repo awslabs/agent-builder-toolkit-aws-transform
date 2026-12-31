@@ -137,6 +137,22 @@ async def test_create_artifact_upload_url(mock_atx_client, mock_request_context)
 
 
 @pytest.mark.anyio
+async def test_create_artifact_upload_url_for_an_image(mock_atx_client, mock_request_context):
+    """An image artifact has fileType OTHER and a file path with the image extension."""
+    reference = {"artifactType": {"categoryType": "CUSTOMER_OUTPUT", "fileType": "OTHER"}}
+    file_metadata = {"path": "diagrams/target-network.png"}
+
+    await create_artifact_upload_url(
+        "AAAA", reference, visibility="EXTERNAL", file_metadata=file_metadata
+    )
+
+    request = mock_atx_client.create_artifact_upload_url.call_args[1]
+    assert request["artifactReference"]["artifactType"]["fileType"] == "OTHER"
+    assert request["fileMetadata"] == file_metadata
+    assert request["visibility"] == "EXTERNAL"
+
+
+@pytest.mark.anyio
 async def test_create_artifact_upload_url_with_metadata(mock_atx_client, mock_request_context):
     """Test creating an artifact upload URL with metadata."""
     # Sample data
