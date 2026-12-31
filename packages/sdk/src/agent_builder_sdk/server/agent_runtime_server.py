@@ -83,6 +83,7 @@ from agent_builder_sdk.notification import (
     OrchAgentStopProcessor,
 )
 from agent_builder_sdk.notification.notification_handler import NotificationHandler
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
     FileMultiSourceConversationRepository,
@@ -154,7 +155,9 @@ class AgentRuntimeServer(BaseServer):
         Initialize the Agent Runtime Server.
 
         Args:
-            agent_factory: Factory function for creating custom agents (required)
+            agent_factory: Factory function for creating custom agents (required). A sync factory runs
+                in a worker thread, so ``asyncio.get_running_loop()`` fails in it; use an async
+                factory if it needs the event loop.
             host: Server host address
             port: Server port
             storage_dir: Base directory for all agent runtime data
@@ -999,6 +1002,7 @@ class AgentRuntimeServer(BaseServer):
     async def _startup(self) -> None:
         """Unified startup logic."""
         logger.info("Starting up Agent Runtime Server...")
+        strip_tool_payloads()
 
         await self.queue.start()
         self.message_processor_task = asyncio.create_task(

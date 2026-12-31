@@ -30,6 +30,7 @@ from agent_builder_sdk.env_var import get_agent_context_from_env
 from agent_builder_sdk.message_queue import QueueResponse, QueueService
 from agent_builder_sdk.message_queue.interface import RequestPriority
 from agent_builder_sdk.notification.notification_handler import NotificationHandler
+from agent_builder_sdk.observability.tool_payloads import strip_tool_payloads
 from agent_builder_sdk.task_handler import TaskHandler
 from agent_builder_sdk.utils import (
     convert_queue_response_to_send_message_output,
@@ -262,6 +263,7 @@ def start_api_server(
 ):
     """Start the FastAPI server."""
     logger.info(f"Starting API server on {host}:{port}")
+    strip_tool_payloads()
 
     global queue
     queue = queue_service

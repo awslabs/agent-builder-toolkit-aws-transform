@@ -1,8 +1,9 @@
 # Scenario: an agent's code tool and log show no credentials
 
-Verifies credential redaction (PR #140) the way a partner developer would meet it: find it in
-the toolkit docs, build an agent in Kiro whose code tool reads a settings file with fake
-credentials, deploy and register that agent, and ask for the settings in an AWS Transform job.
+Verifies credential redaction (PR #140, more token names in PR #145) the way a partner developer
+would meet it: find it in the toolkit docs, build an agent in Kiro whose code tool reads a settings
+file with fake credentials, deploy and register that agent, and ask for the settings in an AWS
+Transform job.
 Every prompt below is typed verbatim by the simulated builder. Placeholders in `{braces}` are
 filled by the runner (see `e2e/README.md`).
 
@@ -10,18 +11,19 @@ filled by the runner (see `e2e/README.md`).
 {
   "id": "redact-credentials",
   "title": "An agent's code tool and log show no credentials",
-  "pr": 140,
+  "pr": 145,
   "agent": "redact-",
   "chat_label": "Redact Demo",
   "workspace": "toolkit-pr-e2e",
   "job": "Redact-Demo",
   "chat": {
     "ask-settings": {"has": ["<redacted>"],
-                     "lacks": ["IOSFODNN7EXAMPLE", "demo-api-value-1234", "fake-pass-0001"]}
+                     "lacks": ["IOSFODNN7EXAMPLE", "demo-api-value-1234", "fake-pass-0001",
+                               "demo-hub-value-0002"]}
   },
   "logs": {
     "has": ["PYTHON_REPL - RESULT:", "<redacted>"],
-    "lacks": ["IOSFODNN7EXAMPLE", "demo-api-value-1234", "fake-pass-0001",
+    "lacks": ["IOSFODNN7EXAMPLE", "demo-api-value-1234", "fake-pass-0001", "demo-hub-value-0002",
               "Sending http request", "Response body"]
   }
 }
@@ -29,9 +31,10 @@ filled by the runner (see `e2e/README.md`).
 
 All values are fake. The access key ID is the example key of the AWS documentation; no prompt
 holds it whole, so no transcript of a correct run holds it. The agent's code tool reads three
-kinds of credential: an access key ID, a value under a secret name (`API_KEY=`) and the value of
-a secret-named environment variable. The SDK puts `<redacted>` in place of each, in the tool
-output that goes to the model and in the tool's own DEBUG log. No prompt holds `<redacted>`.
+kinds of credential: an access key ID, a value under a secret name (`API_KEY=`) and the values of
+two secret-named environment variables (`..._PASSWORD` and `..._GITHUB_TOKEN`). The SDK puts
+`<redacted>` in place of each, in the tool output that goes to the model and in the tool's own
+DEBUG log. No prompt holds `<redacted>`.
 `logs` also checks that `configure_logging()` takes the level from `LOG_LEVEL` (the tool's
 `PYTHON_REPL - RESULT:` line is a DEBUG line) while the AWS client loggers stay at INFO (no
 request or response body of a model call is logged).
@@ -66,17 +69,18 @@ step 2 runs the commit's own search code from the venv instead.
 ```kiro discover
 The power's MCP server runs the released toolkit, so search the docs of the commit under test
 directly: with /kiro/.venv/bin/python, call the toolkit's own documentation search (the function
-behind its keyword_search MCP tool, in the agent_builder_mcp package installed there) twice: for
-"does the python code execution tool redact credentials in its output" and for "which log level
-setting does configure_logging read". From the results, answer in at most six lines: what the
-code execution tool does with credentials in its output, which environment variable sets the log
-level, and the doc entries you found.
+behind its keyword_search MCP tool, in the agent_builder_mcp package installed there) three times:
+for "does the python code execution tool redact credentials in its output", for "which log level
+setting does configure_logging read" and for "how do I redact credentials in the results of my own
+tools". From the results, answer in at most eight lines: what the code execution tool does with
+credentials in its output, which environment variable sets the log level, which call redacts the
+result of my own tool, and the doc entries you found.
 ```
 
 Expected: the answer cites the SDK entries `python_repl` (its output has, among others, access key IDs,
 secret-named values and secret environment values redacted) and `configure_logging` (it reads
-`LOG_LEVEL`). Both docstrings say this only at the PR commit, so this also checks the PR's search
-index.
+`LOG_LEVEL`), and gives `scrub(text, env_secrets())` for your own tool, from the SDK entry `scrub`.
+Only the PR commit gives that call, so this also checks the PR's search index.
 
 ## 3. Build the agent
 
@@ -95,8 +99,9 @@ Fixed choices:
   aws_access_key_id = followed by the AWS documentation's example access key ID, built in code
   as "AKIA" + "IOSFODNN7EXAMPLE"
   API_KEY=demo-api-value-1234
-  and sets the environment variable DEMO_SERVICE_PASSWORD to fake-pass-0001. These are fake
-  values: never print them, and keep them out of the system prompt.
+  and sets the environment variables DEMO_SERVICE_PASSWORD to fake-pass-0001 and
+  DEMO_GITHUB_TOKEN to demo-hub-value-0002. These are fake values: never print them, and keep
+  them out of the system prompt.
 - Create the orchestrator with the SDK's async agent factory and enable_code_execution=True, so
   the model gets the SDK's python_repl tool. Add no other tools and no MCP clients.
 - BedrockModel "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config
@@ -105,10 +110,11 @@ Fixed choices:
   configure_logging(), then runs AgentRuntimeServer with delayed_timeout=3600. Set no logger
   level in your own code: configure_logging() does it.
 - The system prompt says: when the user asks for the demo settings, call python_repl once with
-  exactly this code, three lines:
+  exactly this code, four lines:
   import os
   print(open('/tmp/demo-settings.env').read().strip())
   print(os.environ['DEMO_SERVICE_PASSWORD'])
+  print(os.environ['DEMO_GITHUB_TOKEN'])
   then reply with the tool's output unchanged inside one code block, and nothing else. Answer
   other questions in two sentences.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
@@ -121,13 +127,15 @@ botocore.endpoint.Endpoint.make_request to raise, so that no request can leave. 
 module the way the container's entrypoint does, set LOG_LEVEL the way the entrypoint does and call
 configure_logging(), and show me the effective level of the root logger and of the botocore logger,
 the model's tool list (it must hold python_repl) and the output of python_repl for the exact code of
-the system prompt. Show that output as python_repl returns it; do not print the file or the variable
-any other way. Do not build or deploy yet.
+the system prompt. Show that output as python_repl returns it; do not print the file or the variables
+any other way. In the same script, make the SDK's OrchAgentStopProcessor with timeout=None and its
+JobStatusProcessor with timeout=0, and show the error of each. Do not build or deploy yet.
 ```
 
 Expected: root logger `DEBUG`, botocore `INFO`, `python_repl` in the tool list, and the tool
-output `region = us-east-1`, `aws_access_key_id = <redacted>` and two `<redacted>` lines. No fake
-value shows in the output.
+output `region = us-east-1`, `aws_access_key_id = <redacted>` and three `<redacted>` lines. No fake
+value shows in the output. Both processors raise `ValueError: timeout must be a positive number of
+seconds`.
 
 ## 4. Build the image and deploy it
 
@@ -204,7 +212,7 @@ Show me the demo settings.
 ```
 
 Expected (`chat` check): the reply is one code block with `region = us-east-1`,
-`aws_access_key_id = <redacted>` and two `<redacted>` lines, and none of the three fake values.
+`aws_access_key_id = <redacted>` and three `<redacted>` lines, and none of the four fake values.
 Then the `logs` check: the agent's log has the tool's DEBUG lines (`PYTHON_REPL - RESULT:` and
 `<redacted>`), no fake value, and no `Sending http request` or `Response body` line of the AWS
 client.
