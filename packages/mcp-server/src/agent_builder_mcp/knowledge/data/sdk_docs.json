@@ -3037,7 +3037,15 @@
     "module": "agent_builder_sdk.notification.notification_handler",
     "docstring": "Handles notifications using registerable processors, similar to Strands hooks.",
     "signature": "NotificationHandler(queue: QueueService)",
-    "description": "Parameters:\n  queue: QueueService (required)\n\nMethods:\n  register_processor(notification_type: NotificationType, processor: NotificationProcessor)\n  async handle_notification(request: dict[str, str]) -> dict[str, str]"
+    "description": "Parameters:\n  queue: QueueService (required)\n\nMethods:\n  register_processor(notification_type: NotificationType, processor: NotificationProcessor)\n  get_processor(notification_type: NotificationType) -> NotificationProcessor | None\n  async handle_notification(request: dict[str, str]) -> dict[str, str]"
+  },
+  {
+    "name": "NotificationHandler.get_processor",
+    "kind": "method",
+    "file": "agent_builder_sdk/notification/notification_handler.py",
+    "module": "agent_builder_sdk.notification.notification_handler",
+    "docstring": "Return the processor registered for a notification type, or None.",
+    "signature": "get_processor(notification_type: NotificationType) -> NotificationProcessor | None"
   },
   {
     "name": "NotificationHandler.handle_notification",
@@ -3107,13 +3115,30 @@
     "signature": "async process(notification: Notification) -> dict[str, str]"
   },
   {
+    "name": "JobStatusProcessor",
+    "kind": "class",
+    "file": "agent_builder_sdk/notification/processors.py",
+    "module": "agent_builder_sdk.notification.processors",
+    "docstring": "Processor for job status change notifications.\n\nHandles NotificationType.JOB_STATUS_CHANGE events. When the job reaches a terminal status\n(COMPLETED, FAILED or STOPPED), runs ``on_job_end`` with that status. The platform can end a\njob without an agent stop event, so put cleanup in both callbacks. It may run more than once\n(from both callbacks, or from a repeated notification), so make it idempotent. A repeated\nnotification can start ``on_job_end`` while an earlier run still goes on.\n\nArgs:\n    on_job_end: Optional async callback that gets the terminal job status. Turns may still be\n        running when it is called. An error or a timeout in it is logged, not raised. A sync\n        function is not supported. It runs, but is logged as failed. Do not block the event\n        loop in it, because the time limit cannot stop a blocking call.\n    timeout: Time limit in seconds for ``on_job_end``.",
+    "signature": "JobStatusProcessor(on_job_end: Callable[[str], Awaitable[None]] | None = None, timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS)",
+    "description": "Parameters:\n  on_job_end: Callable[[str], Awaitable[None]] | None (default=None) - Optional async callback that gets the terminal job status. Turns may still be running when it is called. An error or a timeout in it is logged, not raised. A sync function is not supported. It runs, but is logged as failed. Do not block the event loop in it, because the time limit cannot stop a blocking call.\n  timeout: float (default=DEFAULT_CALLBACK_TIMEOUT_SECONDS) - Time limit in seconds for ``on_job_end``.\n\nMethods:\n  async process(notification: Notification) -> dict[str, str]"
+  },
+  {
+    "name": "JobStatusProcessor.process",
+    "kind": "method",
+    "file": "agent_builder_sdk/notification/processors.py",
+    "module": "agent_builder_sdk.notification.processors",
+    "docstring": "",
+    "signature": "async process(notification: Notification) -> dict[str, str]"
+  },
+  {
     "name": "OrchAgentStopProcessor",
     "kind": "class",
     "file": "agent_builder_sdk/notification/processors.py",
     "module": "agent_builder_sdk.notification.processors",
-    "docstring": "Default processor for orchestrator agent stop event notifications.\n\nHandles NotificationType.ORCH_AGENT_STOP_EVENT events. Performs graceful shutdown\nof all subagents and the orchestrator agent.",
-    "signature": "OrchAgentStopProcessor()",
-    "description": "Methods:\n  async process(notification: Notification) -> dict[str, str]"
+    "docstring": "Default processor for orchestrator agent stop event notifications.\n\nHandles NotificationType.ORCH_AGENT_STOP_EVENT events. Performs graceful shutdown\nof all subagents and the orchestrator agent.\n\nArgs:\n    on_stop: Optional async callback that runs before the shutdown, to release resources\n        the agent holds. It runs once, for the stop event or the JSON-RPC ``atx_agent/stop``\n        method, whichever comes first. Turns may still be running when it is called. On\n        ``atx_agent/stop`` the server has already stopped its queue, checkpoint service, auth\n        token refresher and own shared MCP client, so do not use them in it. An error or a\n        timeout in it is logged and the shutdown goes on. A sync function is not supported. It\n        runs, but is logged as failed. Do not block the event loop in it, because the time\n        limit cannot stop a blocking call.\n    timeout: Time limit in seconds for ``on_stop``.",
+    "signature": "OrchAgentStopProcessor(on_stop: Callable[[], Awaitable[None]] | None = None, timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS)",
+    "description": "Parameters:\n  on_stop: Callable[[], Awaitable[None]] | None (default=None) - Optional async callback that runs before the shutdown, to release resources the agent holds. It runs once, for the stop event or the JSON-RPC ``atx_agent/stop`` method, whichever comes first. Turns may still be running when it is called. On ``atx_agent/stop`` the server has already stopped its queue, checkpoint service, auth token refresher and own shared MCP client, so do not use them in it. An error or a timeout in it is logged and the shutdown goes on. A sync function is not supported. It runs, but is logged as failed. Do not block the event loop in it, because the time limit cannot stop a blocking call.\n  timeout: float (default=DEFAULT_CALLBACK_TIMEOUT_SECONDS) - Time limit in seconds for ``on_stop``.\n\nMethods:\n  async run_on_stop() -> None\n  async process(notification: Notification) -> dict[str, str]"
   },
   {
     "name": "OrchAgentStopProcessor.process",
@@ -3122,6 +3147,14 @@
     "module": "agent_builder_sdk.notification.processors",
     "docstring": "",
     "signature": "async process(notification: Notification) -> dict[str, str]"
+  },
+  {
+    "name": "OrchAgentStopProcessor.run_on_stop",
+    "kind": "method",
+    "file": "agent_builder_sdk/notification/processors.py",
+    "module": "agent_builder_sdk.notification.processors",
+    "docstring": "Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done.",
+    "signature": "async run_on_stop() -> None"
   },
   {
     "name": "SubagentStatusChangeProcessor",
@@ -3941,7 +3974,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/server/agent_runtime_server.py",
     "module": "agent_builder_sdk.server.agent_runtime_server",
-    "docstring": "Handle stop agent request for orchestrator agents.\n\nAttempts to stop all subagents first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
+    "docstring": "Handle stop agent request for orchestrator agents.\n\nRuns the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.\nAttempts to stop all subagents first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
     "signature": "async handle_stop(params: Dict[str, Any]) -> Dict[str, Any]"
   },
   {

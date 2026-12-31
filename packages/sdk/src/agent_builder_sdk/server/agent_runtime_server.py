@@ -1104,6 +1104,7 @@ class AgentRuntimeServer(BaseServer):
         """
         Handle stop agent request for orchestrator agents.
 
+        Runs the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.
         Attempts to stop all subagents first, then stops the orchestrator agent.
         The orchestrator shutdown proceeds regardless of subagent shutdown failures.
         Each shutdown operation is retried with exponential backoff (see shutdown_with_retry).
@@ -1135,6 +1136,15 @@ class AgentRuntimeServer(BaseServer):
                     f"returning cached result for idempotent stop request: {self._stop_result}"
                 )
                 return self._stop_result
+
+            try:
+                processor = self.notification_handler.get_processor(
+                    NotificationType.ORCH_AGENT_STOP_EVENT
+                )
+                if isinstance(processor, OrchAgentStopProcessor):
+                    await processor.run_on_stop()
+            except Exception:
+                logger.exception("Agent stop callback failed")
 
             @retry(
                 stop=stop_after_attempt(3),
