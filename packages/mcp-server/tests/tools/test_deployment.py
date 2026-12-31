@@ -547,6 +547,44 @@ class TestDeployAgentFullPipeline:
                                 # Pipeline should still succeed — permission check is best-effort
                                 assert result["success"] is True
 
+    def test_registration_hint_reaches_the_caller(self, tmp_path):
+        """A failed registration keeps its hint in the pipeline result."""
+        (tmp_path / "Dockerfile").write_text("FROM scratch")
+        built = {
+            "success": True,
+            "image_uri": "test-uri",
+            "build_method": "docker",
+            "ecr_repository": "test-repo",
+        }
+        deployed = {
+            "success": True,
+            "runtime_id": "t",
+            "runtime_arn": "arn:aws:bedrock-agentcore:us-east-1:123:runtime/t",
+            "runtime_name": "t",
+            "status": "ACTIVE",
+        }
+        refused = {"success": False, "error": "AccessDeniedException", "hint": "Ask for access"}
+
+        with (
+            patch(f"{MODULE_PIPELINE}.build_agent_image", return_value=json.dumps(built)),
+            patch(f"{MODULE_PIPELINE}.deploy_agent_to_agentcore", return_value=json.dumps(deployed)),
+            patch(f"{MODULE_PIPELINE}.boto3"),
+            patch(f"{MODULE_PIPELINE}._check_logging_permissions", return_value=[]),
+            patch(f"{MODULE_PIPELINE}._register_with_atx", return_value=refused),
+        ):
+            result = json.loads(
+                deploy_agent_full_pipeline(
+                    agent_path=str(tmp_path),
+                    agent_name="test-agent",
+                    execution_role_arn="arn:aws:iam::123:role/ExecRole",
+                    access_role_arn="arn:aws:iam::123:role/AccessRole",
+                    owner_contact_info="ops@example.com",
+                )
+            )
+
+        assert result["phases"]["register"]["success"] is False
+        assert result["phases"]["register"]["hint"] == "Ask for access"
+
     def test_skip_registry_option(self, tmp_path):
         """Test skip_registry parameter."""
         agent_dir = tmp_path / "agent"
