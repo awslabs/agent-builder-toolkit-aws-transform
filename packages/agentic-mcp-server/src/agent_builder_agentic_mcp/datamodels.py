@@ -67,6 +67,7 @@ class FileType(str, Enum):
     CSV = "CSV"
     PPTX = "PPTX"
     XLSX = "XLSX"
+    OTHER = "OTHER"
 
 
 class CategoryType(str, Enum):
