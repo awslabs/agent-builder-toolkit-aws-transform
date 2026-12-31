@@ -9,7 +9,7 @@ builder. Placeholders in `{braces}` are filled by the runner (see `e2e/README.md
 {
   "id": "refresher-sigterm-test",
   "title": "The SIGTERM reset test catches a lost reset in the token refresher",
-  "pr": 87,
+  "pr": 150,
   "agent": "sigterm-",
   "chat_label": "Sigterm Test Demo",
   "workspace": "toolkit-pr-e2e",
