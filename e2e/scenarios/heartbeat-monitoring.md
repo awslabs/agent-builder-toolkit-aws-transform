@@ -1,6 +1,6 @@
 # Scenario: an agent with heartbeat monitoring sends heartbeats to AWS Transform
 
-Verifies heartbeat monitoring (PR #94) the way a partner developer would meet it: find it in the
+Verifies heartbeat monitoring (PR #146) the way a partner developer would meet it: find it in the
 toolkit docs, build an agent in Kiro, deploy it, register it with monitoring type HEARTBEAT, and
 use it in an AWS Transform job while the SDK sends heartbeats. Every prompt below is typed
 verbatim by the simulated builder. Placeholders in `{braces}` are filled by the runner (see
@@ -10,7 +10,7 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
 {
   "id": "heartbeat-monitoring",
   "title": "An agent with heartbeat monitoring sends heartbeats to AWS Transform",
-  "pr": 94,
+  "pr": 146,
   "agent": "hb-demo-",
   "chat_label": "Heartbeat Demo",
   "workspace": "toolkit-pr-e2e",
