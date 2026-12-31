@@ -1,6 +1,6 @@
 # Scenario: a checkpoint restore that is killed midway loses no files
 
-Verifies the safe checkpoint restore (PR #88) the way a partner developer would meet it: build an
+Verifies the safe checkpoint restore (PR #156) the way a partner developer would meet it: build an
 agent in Kiro whose tool kills a checkpoint restore at every step of its file swap and then starts
 again, deploy and register that agent, and run the tool from an AWS Transform job. Every prompt
 below is typed verbatim by the simulated builder. Placeholders in `{braces}` are filled by the
@@ -10,7 +10,7 @@ runner (see `e2e/README.md`).
 {
   "id": "checkpoint-safe-restore",
   "title": "A checkpoint restore that is killed midway loses no files",
-  "pr": 88,
+  "pr": 156,
   "agent": "ckptsafe-",
   "chat_label": "Checkpoint Restore Demo",
   "workspace": "toolkit-pr-e2e",
