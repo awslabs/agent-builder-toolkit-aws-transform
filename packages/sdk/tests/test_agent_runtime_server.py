@@ -8,6 +8,7 @@ agent execution environments through JSON-RPC endpoints.
 """
 
 import asyncio
+import json
 import logging
 import threading
 from multiprocessing import Event as MPEvent
@@ -26,10 +27,12 @@ from agent_builder_sdk.custom_types.common_types import (
     A2AMessage,
     InvocationRequest,
 )
+from agent_builder_sdk.custom_types.notification_types import NotificationType
 from agent_builder_sdk.custom_types.server_types import JsonRpcMethods
 from agent_builder_sdk.extensions.base_extension_handler import BaseExtensionHandler
 from agent_builder_sdk.interfaces import BaseAgent, StreamingCapable
 from agent_builder_sdk.messages.message_handler import MessageHandler
+from agent_builder_sdk.notification.processors import OrchAgentStopProcessor
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
 from agent_builder_sdk.server.server_models import AgentRuntimeContext
@@ -1595,6 +1598,125 @@ class TestAgentRuntimeServer:
                     assert first_result == second_result
                     assert mock_get_subagents.call_count == 1
 
+    @pytest.mark.parametrize("both_paths", [False, True], ids=["rpc_only", "rpc_and_event"])
+    async def test_jsonrpc_stop_runs_on_stop_once(self, mock_agent_factory, tmp_path, both_paths):
+        """atx_agent/stop runs on_stop before the shutdown, once even if the stop event races it."""
+        order = []
+
+        async def on_stop():
+            await asyncio.sleep(0.01)
+            order.append("on_stop")
+
+        def shutdown():
+            order.append("shutdown")
+            return True
+
+        server = AgentRuntimeServer(
+            agent_factory=mock_agent_factory,
+            storage_dir=str(tmp_path),
+            notification_processors={
+                NotificationType.ORCH_AGENT_STOP_EVENT: OrchAgentStopProcessor(on_stop=on_stop)
+            },
+        )
+        detail = {
+            "workspaceId": "ws",
+            "jobId": "job",
+            "orchAgentInstanceId": "test-agent",
+            "newStatus": "STOPPING",
+        }
+        stop_event = {"type": "OrchAgentStopEvent", "detail": json.dumps(detail)}
+        stop_rpc = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "atx_agent/stop",
+            "params": {"agentInstanceId": "test-agent"},
+        }
+        fakes = {
+            "get_subagent_instances": lambda _: [],
+            "shutdown_base_orchestrator_agent_instance": shutdown,
+        }
+        with patch.multiple("agent_builder_sdk.server.agent_runtime_server", **fakes), patch.multiple(
+            "agent_builder_sdk.notification.processors", **fakes
+        ):
+            calls = [server.handle_jsonrpc(stop_rpc)]
+            if both_paths:
+                calls.append(server.handle_mde_notification(stop_event))
+            await asyncio.gather(*calls)
+
+        assert order == ["on_stop"] + ["shutdown"] * len(calls)
+
+    @pytest.mark.parametrize("path", ["rpc", "event"])
+    @pytest.mark.parametrize("case", ["on_handler", "no_super", "no_super_on_stop", "raises"])
+    async def test_stop_works_with_any_registered_processor(
+        self, mock_agent_factory, tmp_path, case, path
+    ):
+        """A stop runs on_stop of the registered processor, and no processor stops the shutdown."""
+        on_stop = mock.AsyncMock()
+
+        class NoSuper(OrchAgentStopProcessor):
+            def __init__(self):
+                if case == "no_super_on_stop":
+                    self.on_stop = on_stop
+
+        class Raises(OrchAgentStopProcessor):
+            async def run_on_stop(self):
+                raise RuntimeError("boom")
+
+        if case == "on_handler":
+            processor = OrchAgentStopProcessor(on_stop=on_stop)
+        else:
+            processor = Raises() if case == "raises" else NoSuper()
+        processors = {NotificationType.ORCH_AGENT_STOP_EVENT: processor}
+        server = AgentRuntimeServer(
+            agent_factory=mock_agent_factory,
+            storage_dir=str(tmp_path),
+            notification_processors=None if case == "on_handler" else processors,
+        )
+        if case == "on_handler":
+            server.notification_handler.register_processor(*processors.popitem())
+        shutdown = mock.Mock(return_value=True)
+        fakes = {
+            "get_subagent_instances": lambda _: [],
+            "shutdown_base_orchestrator_agent_instance": shutdown,
+        }
+        detail = {
+            "workspaceId": "ws",
+            "jobId": "job",
+            "orchAgentInstanceId": "test-agent",
+            "newStatus": "STOPPING",
+        }
+        with patch.multiple("agent_builder_sdk.server.agent_runtime_server", **fakes), patch.multiple(
+            "agent_builder_sdk.notification.processors", **fakes
+        ):
+            if path == "rpc":
+                await server.handle_stop({"agentInstanceId": "test-agent"})
+            else:
+                await server.handle_mde_notification(
+                    {"type": "OrchAgentStopEvent", "detail": json.dumps(detail)}
+                )
+
+        shutdown.assert_called_once()
+        assert on_stop.await_count == (1 if case in ("on_handler", "no_super_on_stop") else 0)
+
+    async def test_jsonrpc_stop_goes_on_when_on_stop_hangs(self, mock_agent_factory, tmp_path):
+        """A callback that never returns does not keep atx_agent/stop from stopping the agent."""
+        processor = OrchAgentStopProcessor(on_stop=asyncio.Event().wait, timeout=0.01)
+        server = AgentRuntimeServer(
+            agent_factory=mock_agent_factory,
+            storage_dir=str(tmp_path),
+            notification_processors={NotificationType.ORCH_AGENT_STOP_EVENT: processor},
+        )
+        with patch.multiple(
+            "agent_builder_sdk.server.agent_runtime_server",
+            get_subagent_instances=lambda _: [],
+            shutdown_base_orchestrator_agent_instance=lambda: True,
+        ):
+            result = await asyncio.wait_for(
+                server.handle_stop({"agentInstanceId": "test-agent"}), timeout=5
+            )
+
+        assert result["message"] == "Stopped the orchestration agent. Stopped 0 subagent(s)"
+
     @pytest.mark.parametrize(
         "checkpoint_config",
         [
@@ -2418,9 +2540,9 @@ class TestConcurrentStreaming:
         with pytest.raises(RuntimeError, match="not ready to stream"):
             await server._get_agent_for_streaming("user-1", MessageSourceType.USER)
 
-    async def test_sync_factory_runs_off_the_event_loop_only_when_asked(self, mock_agent):
-        """Per-user streaming agents are built in a worker thread so a new user's agent does not
-        block the event loop; other agents keep building on the loop as before."""
+    async def test_sync_factory_runs_off_the_event_loop(self, mock_agent):
+        """The shared agent and the per-user streaming agents are built in a worker thread, so a
+        slow factory does not block the event loop."""
         import threading
 
         built_on = []
@@ -2431,13 +2553,11 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         assert await server._create_agent(mock.Mock()) is mock_agent
-        agent = await server._create_agent_with_storage(
-            mock.Mock(), "/tmp/test_storage/u1", off_loop=True
-        )
+        agent = await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1")
 
         assert agent is mock_agent
-        assert built_on[0] == threading.get_ident()
-        assert built_on[1] != threading.get_ident()
+        assert len(built_on) == 2
+        assert threading.get_ident() not in built_on
 
     async def test_off_loop_builds_run_one_at_a_time(self, mock_agent):
         """Off-loop builds stay serialized, as on the event loop, so a factory need not be
@@ -2460,9 +2580,7 @@ class TestConcurrentStreaming:
         server = self._make_server(factory, streaming_config=StreamingConfig())
         await asyncio.gather(
             *(
-                server._create_agent_with_storage(
-                    mock.Mock(), f"/tmp/test_storage/u{i}", off_loop=True
-                )
+                server._create_agent_with_storage(mock.Mock(), f"/tmp/test_storage/u{i}")
                 for i in range(3)
             )
         )
@@ -2488,27 +2606,13 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         first = asyncio.create_task(
-            server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/a", off_loop=True)
+            server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/a")
         )
         await asyncio.sleep(0.02)
         first.cancel()
-        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/b", off_loop=True)
+        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/b")
 
         assert running["max"] == 1
-
-    async def test_pool_builds_streaming_agents_off_the_loop(self, mock_agent_factory, mock_agent):
-        server = self._make_server(mock_agent_factory, streaming_config=StreamingConfig())
-        server.context = mock.Mock(workspace_id="ws", job_id="job", agent_instance_id="ai")
-        server.mcp_client = mock.Mock()
-        build = mock.AsyncMock(return_value=mock_agent)
-        with mock.patch.object(server, "_create_agent_with_storage", build), mock.patch(
-            "agent_builder_sdk.server.agent_runtime_server.mcp_session_active",
-            return_value=True,
-        ):
-            server._setup_concurrent_streaming()
-            await server._streaming_agent_pool._create_agent("/tmp/test_storage/u1")
-
-        assert build.await_args.kwargs["off_loop"] is True
 
     async def test_off_loop_build_sees_the_callers_context(self, mock_agent):
         import contextvars
@@ -2522,7 +2626,7 @@ class TestConcurrentStreaming:
 
         server = self._make_server(factory, streaming_config=StreamingConfig())
         var.set("request-1")
-        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1", off_loop=True)
+        await server._create_agent_with_storage(mock.Mock(), "/tmp/test_storage/u1")
 
         assert seen == ["request-1"]
 
@@ -2545,12 +2649,6 @@ class TestConcurrentStreaming:
         assert not server._initialization_task.cancelled()
         release.set()
         await server._initialization_task
-
-    async def test_cleanup_shuts_down_the_agent_build_executor(self, mock_agent_factory):
-        server = self._make_server(mock_agent_factory, streaming_config=StreamingConfig())
-        await server._cleanup()
-        with pytest.raises(RuntimeError):
-            server._agent_build_executor.submit(lambda: None)
 
     def test_shared_repo_passed_in_agent_params_only_when_on(self, mock_agent_factory):
         """conversation_repository is injected into agent params only when a shared repo
