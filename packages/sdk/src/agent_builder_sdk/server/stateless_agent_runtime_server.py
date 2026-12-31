@@ -30,6 +30,7 @@ from agent_builder_sdk.constants import (
     DEFAULT_SEND_MESSAGE_TIMEOUT_SECONDS,
 )
 from agent_builder_sdk.env_var import has_mde_environment, set_runtime_env_vars
+from agent_builder_sdk.heartbeat import HeartbeatService
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.mcp_client_factory import MCPClientFactory
 from agent_builder_sdk.messages.message_handler import MessageHandler
@@ -106,6 +107,9 @@ class StatelessAgentRuntimeServer(BaseServer):
         self.task_handler = TaskHandler()
         self.message_handler: Optional[MessageHandler] = None
 
+        self.heartbeat_service: Optional[HeartbeatService] = None
+        self._cleanup_started = False
+
         # Create FastAPI app with lifespan
         self.app = FastAPI(
             title="ATX AgentCore Compatible Stateless Agent Server", lifespan=self._lifespan
@@ -166,12 +170,16 @@ class StatelessAgentRuntimeServer(BaseServer):
                 logger.warning(f"Cannot initializate agent with exception: {e}")
 
     async def _cleanup(self) -> None:
-        """Cancel a pending background initialization: after a stop it would build the agent and
-        set it to RUNNING again."""
+        """Runs on a stop request and on server shutdown. Cancel a pending background initialization
+        (after a stop it would build the agent and set it to RUNNING again), then stop the heartbeat.
+        """
+        self._cleanup_started = True
         if self._initialization_task and not self._initialization_task.done():
             logger.info("Stopping background initialization...")
             self._initialization_task.cancel()
             await asyncio.wait({self._initialization_task})
+        if self.heartbeat_service:
+            await self.heartbeat_service.stop()
 
     async def _wait_for_non_invoking_and_initialize(self) -> None:
         """Wait for agent status to exit INVOKING state, then complete initialization."""
@@ -260,6 +268,14 @@ class StatelessAgentRuntimeServer(BaseServer):
                 set_agent_running(
                     self.context.workspace_id, self.context.job_id, self.context.agent_instance_id
                 )
+
+            # Start heartbeat service (opt-in based on agent's MonitoringType).
+            # Setup can run twice here (INVOKING poller + a later request); start one loop only.
+            # Setup can also run after _cleanup (a request that comes after a stop);
+            # a heartbeat started then would run until the server shuts down.
+            if self.heartbeat_service is None and not self._cleanup_started:
+                self.heartbeat_service = HeartbeatService(self.context)
+                await self.heartbeat_service.start()
             self.initialized = True
             logger.info("Agent initialization completed successfully")
 
@@ -278,9 +294,10 @@ class StatelessAgentRuntimeServer(BaseServer):
 
     @asynccontextmanager
     async def _lifespan(self, app: FastAPI):
-        """FastAPI lifespan for graceful startup (no cleanup needed for stateless)."""
+        """FastAPI lifespan for graceful startup and shutdown."""
         await self._startup()
         yield
+        await self._cleanup()
 
     async def _startup(self) -> None:
         """Unified startup logic."""

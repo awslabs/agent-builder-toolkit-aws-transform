@@ -154,7 +154,8 @@ class OrchAgentStopProcessor:
     """
 
     # Class defaults, so a subclass that does not call super().__init__() still stops.
-    on_stop: Callable[[], Awaitable[None]] | None = None
+    # Private, because a subclass can have its own method named on_stop.
+    _on_stop_callback: Callable[[], Awaitable[None]] | None = None
     timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS
     _on_stop_task: asyncio.Future[bool] | None = None
 
@@ -163,16 +164,17 @@ class OrchAgentStopProcessor:
         on_stop: Callable[[], Awaitable[None]] | None = None,
         timeout: float = DEFAULT_CALLBACK_TIMEOUT_SECONDS,
     ):
-        self.on_stop = on_stop
+        self._on_stop_callback = on_stop
         self.timeout = _check_timeout(timeout)
 
     async def run_on_stop(self) -> None:
-        """Run ``on_stop`` if it has not run yet. A concurrent call waits until it is done."""
-        if self.on_stop is None:
+        """Run the ``on_stop`` callback if it has not run yet. A concurrent call waits until it is
+        done."""
+        if self._on_stop_callback is None:
             return
         if self._on_stop_task is None:
             self._on_stop_task = asyncio.ensure_future(
-                _run_callback("Agent stop", self.on_stop, self.timeout)
+                _run_callback("Agent stop", self._on_stop_callback, self.timeout)
             )
         await asyncio.shield(self._on_stop_task)
 

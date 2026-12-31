@@ -13,7 +13,7 @@ import logging
 import threading
 from multiprocessing import Event as MPEvent
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any, Dict, Iterator
 from unittest import mock
 from unittest.mock import MagicMock, create_autospec, patch
 
@@ -47,6 +47,15 @@ def context(monkeypatch):
         monkeypatch.setenv("WORKSPACE_ID", "workspace-id")
         monkeypatch.setenv("AGENT_INSTANCE_ID", "agent-instance-id")
         yield
+
+
+@pytest.fixture(autouse=True)
+def mock_heartbeat_service() -> Iterator[MagicMock]:
+    """Keep server tests off the heartbeat's API calls; HeartbeatService has its own tests."""
+    with patch(
+        "agent_builder_sdk.server.agent_runtime_server.HeartbeatService", autospec=True
+    ) as heartbeat_cls:
+        yield heartbeat_cls
 
 
 @pytest.fixture
@@ -1167,6 +1176,85 @@ class TestAgentRuntimeServer:
 
             mock_queue_stop.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_finalize_agent_setup_starts_heartbeat_service(
+        self, agent_runtime_server: AgentRuntimeServer, mock_heartbeat_service: MagicMock
+    ) -> None:
+        """Test _finalize_agent_setup creates the heartbeat service for its context and starts it."""
+        agent_runtime_server.context = AgentRuntimeContext(
+            workspace_id="test-workspace", job_id="test-job", agent_instance_id="test-agent"
+        )
+
+        with mock.patch.multiple(
+            "agent_builder_sdk.server.agent_runtime_server",
+            get_auth_token_refresher=mock.DEFAULT,
+            build_agentic_api_endpoint_from_env=mock.DEFAULT,
+            MCPClientFactory=mock.DEFAULT,
+            get_agentic_api_client=mock.DEFAULT,
+            JobManager=mock.DEFAULT,
+        ):
+            await agent_runtime_server._finalize_agent_setup("RUNNING")
+
+        mock_heartbeat_service.assert_called_once_with(agent_runtime_server.context)
+        mock_heartbeat_service.return_value.start.assert_awaited_once()
+        assert agent_runtime_server.heartbeat_service is mock_heartbeat_service.return_value
+
+    @pytest.mark.asyncio
+    async def test_cleanup_stops_heartbeat_service(
+        self, agent_runtime_server: AgentRuntimeServer
+    ) -> None:
+        """Test _cleanup awaits heartbeat_service.stop()."""
+        agent_runtime_server.heartbeat_service = mock.AsyncMock()
+
+        with mock.patch.object(agent_runtime_server.queue, "stop"):
+            await agent_runtime_server._cleanup()
+
+        agent_runtime_server.heartbeat_service.stop.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_setup_run_again_after_stop_starts_no_heartbeat(
+        self, agent_runtime_server: AgentRuntimeServer, mock_heartbeat_service: MagicMock
+    ) -> None:
+        """A stop request cancels a background setup; the setup the next request runs starts
+        no heartbeat. Requests go through the route function, so the order is one it allows."""
+        server = agent_runtime_server
+        invocations = next(r.endpoint for r in server.app.routes if r.path == "/invocations")
+        setup_waits = asyncio.Event()
+
+        async def hold_setup(*args: str) -> None:
+            setup_waits.set()
+            await asyncio.Event().wait()
+
+        def rpc(method: str) -> Dict[str, Any]:
+            params = {
+                "jobMetadata": {"workspaceId": "test-workspace", "jobId": "test-job"},
+                "agentInstanceId": "test-agent",
+            }
+            return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+
+        with mock.patch.multiple(
+            "agent_builder_sdk.server.agent_runtime_server",
+            get_agent_status=mock.Mock(side_effect=["INVOKING", "STOPPED"]),
+            wait_for_agent_non_invoking=hold_setup,
+            set_runtime_env_vars=mock.DEFAULT,
+            build_agentic_api_endpoint_from_env=mock.DEFAULT,
+            MCPClientFactory=mock.DEFAULT,
+            get_agentic_api_client=mock.DEFAULT,
+            JobManager=mock.DEFAULT,
+            get_subagent_instances=mock.DEFAULT,
+            shutdown_base_orchestrator_agent_instance=mock.DEFAULT,
+        ):
+            await invocations(rpc("atx_agent/healthcheck"))
+            await setup_waits.wait()
+            stop = await invocations(rpc("atx_agent/stop"))
+            initialized_after_stop = server.initialized
+            await invocations(rpc("atx_agent/healthcheck"))
+
+        assert stop["error"] is None
+        assert initialized_after_stop is False
+        assert server.initialized is True
+        mock_heartbeat_service.return_value.start.assert_not_awaited()
+
     def test_setup_routes_creates_endpoints(self, agent_runtime_server):
         """Test that setup_routes creates the expected endpoints."""
         # Routes should be set up during initialization
@@ -1646,17 +1734,31 @@ class TestAgentRuntimeServer:
         assert order == ["on_stop"] + ["shutdown"] * len(calls)
 
     @pytest.mark.parametrize("path", ["rpc", "event"])
-    @pytest.mark.parametrize("case", ["on_handler", "no_super", "no_super_on_stop", "raises"])
+    @pytest.mark.parametrize(
+        "case", ["on_handler", "no_super", "own_method", "own_method_no_super", "raises"]
+    )
     async def test_stop_works_with_any_registered_processor(
         self, mock_agent_factory, tmp_path, case, path
     ):
-        """A stop runs on_stop of the registered processor, and no processor stops the shutdown."""
+        """A stop runs the on_stop callback of the registered processor, and no processor stops the
+        shutdown. A subclass may have its own method named on_stop: only its own code calls it."""
         on_stop = mock.AsyncMock()
 
         class NoSuper(OrchAgentStopProcessor):
             def __init__(self):
-                if case == "no_super_on_stop":
-                    self.on_stop = on_stop
+                pass
+
+        class OwnMethod(OrchAgentStopProcessor):
+            async def on_stop(self):
+                await on_stop()
+
+            async def process(self, notification):
+                await self.on_stop()
+                return await super().process(notification)
+
+        class OwnMethodNoSuper(OwnMethod):
+            def __init__(self):
+                pass
 
         class Raises(OrchAgentStopProcessor):
             async def run_on_stop(self):
@@ -1665,7 +1767,12 @@ class TestAgentRuntimeServer:
         if case == "on_handler":
             processor = OrchAgentStopProcessor(on_stop=on_stop)
         else:
-            processor = Raises() if case == "raises" else NoSuper()
+            processor = {
+                "no_super": NoSuper,
+                "own_method": OwnMethod,
+                "own_method_no_super": OwnMethodNoSuper,
+                "raises": Raises,
+            }[case]()
         processors = {NotificationType.ORCH_AGENT_STOP_EVENT: processor}
         server = AgentRuntimeServer(
             agent_factory=mock_agent_factory,
@@ -1696,7 +1803,8 @@ class TestAgentRuntimeServer:
                 )
 
         shutdown.assert_called_once()
-        assert on_stop.await_count == (1 if case in ("on_handler", "no_super_on_stop") else 0)
+        own_method_runs = case.startswith("own_method") and path == "event"
+        assert on_stop.await_count == (1 if case == "on_handler" or own_method_runs else 0)
 
     async def test_jsonrpc_stop_goes_on_when_on_stop_hangs(self, mock_agent_factory, tmp_path):
         """A callback that never returns does not keep atx_agent/stop from stopping the agent."""
