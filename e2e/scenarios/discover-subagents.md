@@ -132,9 +132,8 @@ agentCard.capabilities.allowChatWhenJobTerminated, and its publish_agent_version
   agent_builder_mcp.tools.deployment._pipeline. Replace _pipeline.registry_client with a
   wrapper that returns the real client, but with publish_agent_version wrapped so it first sets
   configuration["agentCard"]["capabilities"]["allowChatWhenJobTerminated"] = False and then calls
-  the original. For the subagent, it also sets configuration["agentCard"]["skills"] to one skill:
-  id "s1", description "Sample skill", tags ["sample"], and as name the words maple, harbor and
-  lantern in this order, joined with hyphens.
+  the original. For the subagent, it also runs this line before that call:
+  configuration["agentCard"]["skills"] = [{"id": "s1", "name": "-".join(["maple", "harbor", "lantern"]), "description": "Sample skill", "tags": ["sample"]}]
 - Call _pipeline._register_with_atx once per agent with agent_name, agent_version="1.0.0",
   runtime_arn, access_role_arn (the AWSTransformAgentInvokeRole ARN in this account),
   registry_endpoint=None and owner_contact_info. For the orchestrator, add job_orchestrator=True

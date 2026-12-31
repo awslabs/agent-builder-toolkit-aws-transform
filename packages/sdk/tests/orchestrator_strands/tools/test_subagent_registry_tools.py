@@ -153,9 +153,9 @@ async def test_no_agents(stub):
 
 async def test_reads_every_page(stub):
     add_list(stub, summary("agent-a"), next_token="page-2")
-    add_version(stub, "agent-a")
     add_list(stub, token="page-2", next_token="page-3")  # an empty page is not the last one
     add_list(stub, summary("agent-b"), token="page-3")
+    add_version(stub, "agent-a")
     add_version(stub, "agent-b")
 
     assert [a.agent_id for a in await discover()] == ["agent-a", "agent-b"]
@@ -190,8 +190,8 @@ async def test_skips_agents_that_cannot_be_used(stub):
 
 async def test_stops_on_a_repeated_page_token(stub):
     add_list(stub, summary("agent-a"), next_token="same")
-    add_version(stub, "agent-a")
     add_list(stub, summary("agent-a"), token="same", next_token="same")
+    add_version(stub, "agent-a")
 
     assert [a.agent_id for a in await discover()] == ["agent-a"]
 
@@ -205,11 +205,22 @@ async def test_stops_after_the_largest_number_of_pages(stub):
 
 async def test_returns_at_most_50_subagents(stub):
     names = [f"agent-{i}" for i in range(51)]
-    add_list(stub, *map(summary, names), next_token="page-2")
+    add_list(stub, *map(summary, names))
     for name in names[:50]:
         add_version(stub, name)
 
     assert [a.agent_id for a in await discover()] == names[:50]
+
+
+async def test_the_limit_cuts_public_subagents_first(stub):
+    public = [f"public-{i}" for i in range(50)]
+    add_list(stub, *(summary(n, visibility="PUBLIC") for n in public), next_token="page-2")
+    add_list(stub, summary("own", visibility="RESTRICTED"), token="page-2")
+    expected = ["own", *public[:49]]
+    for name in expected:
+        add_version(stub, name)
+
+    assert [a.agent_id for a in await discover()] == expected
 
 
 async def test_expired_token_can_be_retried(stub):

@@ -556,7 +556,7 @@ One may also choose to leverage multi-agents architecture to run agentic workflo
 
 Note that, the task agent is made visible to the orchestrator agent via the subagent registry tool, and can be tasked with work via send message tool so that it may receive natural language communication from orchestrator agent via A2A.
 
-The `discover_subagents` tool calls `ListAgents` and `GetAgentVersion` with the job's context. It returns the subagents that your account can use and that have an active version, 50 at most. A task agent shows up after you publish a version of it with type `SUB_AGENT` and enable access for the account. If the registry cannot be read, the tool returns a text that starts with `Error:`.
+The `discover_subagents` tool calls `ListAgents` and `GetAgentVersion` with the job's context. It returns the subagents that your account can use and that have an active version, 50 at most, with `RESTRICTED` ones (such as your own) before `PUBLIC` ones. A task agent shows up after you publish a version of it with type `SUB_AGENT` and enable access for the account. If the registry cannot be read, the tool returns a text that starts with `Error:`.
 
 ```python
 def create_default_orchestrator_with_subagent(

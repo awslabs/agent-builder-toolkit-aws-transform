@@ -112,8 +112,8 @@ def _parse_agent_version(agent_id: str, response: Mapping[str, Any]) -> GetAgent
     )
 
 
-def _list_subagent_names(client: Any, context: Mapping[str, Any]) -> Iterator[str]:
-    """Yield the names of the subagents this account can use, one page at a time."""
+def _list_subagents(client: Any, context: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    """Yield the ListAgents entry of each subagent this account can use, one page at a time."""
     page: dict[str, Any] = {}
     for _ in range(_MAX_PAGES):
         response = client.list_agents(
@@ -125,7 +125,7 @@ def _list_subagent_names(client: Any, context: Mapping[str, Any]) -> Iterator[st
         for agent in response.get("items", []):
             name = agent.get("name")
             if name and agent.get("accountAccess") != "DISABLED":
-                yield name
+                yield agent
             else:
                 logger.info(f"Skipping subagent {name}: no name or no access for this account")
         token = response.get("nextToken")
@@ -143,7 +143,12 @@ def _fetch_subagents() -> List[GetAgentVersionOutput]:
     context = get_agent_context_from_env().to_dict()
 
     subagents: dict[str, GetAgentVersionOutput] = {}
-    for name in _list_subagent_names(client, context):
+    # ListAgents can return PUBLIC agents first, so the limit could cut the account's own subagents.
+    listed = sorted(
+        _list_subagents(client, context),
+        key=lambda agent: agent.get("visibility") != AgentVisibility.RESTRICTED.value,
+    )
+    for name in (agent["name"] for agent in listed):
         if name in subagents:
             continue
         try:
@@ -195,7 +200,8 @@ class SubagentRegistryTools:
 
         Each entry has the agent_id to pass to invoke_agent, the latest active version and the
         agent card. Subagents without an active version are left out.
-        At most 50 subagents are returned, so a list of 50 can be incomplete.
+        At most 50 subagents are returned, RESTRICTED ones (such as your own) before PUBLIC ones, so
+        a list of 50 can be incomplete.
 
         Returns:
             Union[List[GetAgentVersionOutput], str]: Version information of the registered subagents
