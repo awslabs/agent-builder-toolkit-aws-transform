@@ -9,7 +9,7 @@ Transform job. Every prompt below is typed verbatim by the simulated builder. Pl
 {
   "id": "output-limit-recovery",
   "title": "A turn that reaches the output limit recovers or says so in the job chat",
-  "pr": 999999,
+  "pr": 169,
   "agent": "outlimit-",
   "chat_label": "Output Limit Demo",
   "workspace": "toolkit-pr-e2e",
