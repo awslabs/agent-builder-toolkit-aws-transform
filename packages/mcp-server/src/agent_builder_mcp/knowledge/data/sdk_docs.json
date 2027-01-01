@@ -2593,7 +2593,7 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Abstract base class for request queue implementations.\n\nThis interface defines the contract for request queue implementations,\nsupporting operations like enqueue, dequeue, and request status management.",
     "signature": "RequestQueue()",
-    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async withdraw(request_id: str) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "RequestQueue.clear",
@@ -2616,7 +2616,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/message_queue/interface.py",
     "module": "agent_builder_sdk.message_queue.interface",
-    "docstring": "Add a request to the queue.\n\nArgs:\n    request: The request to add to the queue\n\nReturns:\n    True if request was successfully enqueued, False otherwise",
+    "docstring": "Add a request to the queue.\n\nArgs:\n    request: The request to add to the queue\n\nReturns:\n    True if request was successfully enqueued, False otherwise\n\nRaises:\n    ValueError: If the queue already holds a request with this ID",
     "signature": "async enqueue(request: QueueRequest) -> bool"
   },
   {
@@ -2658,6 +2658,14 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Update the status of a request.\n\nArgs:\n    request_id: Identifier of the request to update\n    status: New status for the request\n    error_message: Optional error message if status is FAILED\n\nReturns:\n    True if request was successfully updated, False otherwise",
     "signature": "async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool"
+  },
+  {
+    "name": "RequestQueue.withdraw",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/interface.py",
+    "module": "agent_builder_sdk.message_queue.interface",
+    "docstring": "Withdraw a request that is still PENDING, so that it is never dequeued.\n\nThe request gets the status FAILED. The check and the update must be one step for\n``dequeue``. Not abstract: a subclass that implements only the abstract methods stays\nvalid.\n\nArgs:\n    request_id: Identifier of the request to withdraw\n\nReturns:\n    True if the request was withdrawn, False if it is unknown or not PENDING\n\nRaises:\n    NotImplementedError: If the queue does not override this method",
+    "signature": "async withdraw(request_id: str) -> bool"
   },
   {
     "name": "RequestStatus",
@@ -2732,7 +2740,7 @@
     "module": "agent_builder_sdk.message_queue.local_queue",
     "docstring": "File-based request queue implementation that persists to disk.\n\nThis implementation uses JSON files to store requests and provides\npersistence across container restarts. It uses file locking\nto ensure thread safety in concurrent environments.",
     "signature": "LocalRequestQueue(storage_path: str = '/tmp/agent_queue')",
-    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async withdraw(request_id: str) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "LocalRequestQueue.clear",
@@ -2799,6 +2807,14 @@
     "signature": "async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool"
   },
   {
+    "name": "LocalRequestQueue.withdraw",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/local_queue.py",
+    "module": "agent_builder_sdk.message_queue.local_queue",
+    "docstring": "Mark a PENDING task as FAILED, in one step under the lock that dequeue takes.",
+    "signature": "async withdraw(request_id: str) -> bool"
+  },
+  {
     "name": "LocalResponseStore",
     "kind": "class",
     "file": "agent_builder_sdk/message_queue/local_queue.py",
@@ -2862,7 +2878,7 @@
     "module": "agent_builder_sdk.message_queue.service",
     "docstring": "Service manager for request queue operations.\n\nThis class coordinates between the request queue, response store,\nand provides high-level operations for request management.",
     "signature": "QueueService(request_queue: Optional[RequestQueue] = None, response_store: Optional[ResponseStore] = None, storage_path: str = '/tmp/agent_queue')",
-    "description": "Parameters:\n  request_queue: Optional[RequestQueue] (default=None) - Request queue implementation (defaults to LocalRequestQueue)\n  response_store: Optional[ResponseStore] (default=None) - Response store implementation (defaults to LocalResponseStore)\n  storage_path: str (default='/tmp/agent_queue') - Base storage path for default implementations\n\nMethods:\n  async start()\n  async stop()\n  async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True) -> str\n  async get_request_status(request_id: str) -> Optional[RequestStatus]\n  async get_response(request_id: str) -> Optional[QueueResponse]\n  async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]\n  async health_check() -> Dict[str, Any]"
+    "description": "Parameters:\n  request_queue: Optional[RequestQueue] (default=None) - Request queue implementation (defaults to LocalRequestQueue)\n  response_store: Optional[ResponseStore] (default=None) - Response store implementation (defaults to LocalResponseStore)\n  storage_path: str (default='/tmp/agent_queue') - Base storage path for default implementations\n\nMethods:\n  async start()\n  async stop()\n  async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True, request_id: Optional[str] = None, reply_expected: bool = True) -> str\n  async withdraw_request(request_id: str) -> bool\n  async get_request_status(request_id: str) -> Optional[RequestStatus]\n  async get_response(request_id: str) -> Optional[QueueResponse]\n  async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]\n  async health_check() -> Dict[str, Any]"
   },
   {
     "name": "QueueService.get_request_status",
@@ -2909,8 +2925,8 @@
     "kind": "method",
     "file": "agent_builder_sdk/message_queue/service.py",
     "module": "agent_builder_sdk.message_queue.service",
-    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n        Suggestions that the turn adds are in the metadata of its response, not on the\n        next message/send reply.\n\nReturns:\n    Request ID of the submitted request",
-    "signature": "async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True) -> str"
+    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n        Suggestions that the turn adds are in the metadata of its response, not on the\n        next message/send reply.\n    request_id: ID of the request, for a caller that must submit it once only, also after\n        a restart. A new UUID by default.\n    reply_expected: False when nobody waits for the reply of the turn. A turn with a\n        ``user_id`` then runs without the reply deadline (``turn_deadline``) and without\n        the note that tells the user how to resume it (``turn_error_note``). Suggestions\n        that it adds are in the metadata of its response, as with ``persist=False``.\n\nReturns:\n    Request ID of the submitted request\n\nRaises:\n    ValueError: If the queue already holds a request with ``request_id``, whatever its\n        status.",
+    "signature": "async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True, request_id: Optional[str] = None, reply_expected: bool = True) -> str"
   },
   {
     "name": "QueueService.wait_for_response",
@@ -2919,6 +2935,14 @@
     "module": "agent_builder_sdk.message_queue.service",
     "docstring": "Wait for a request response with timeout.\n\nArgs:\n    request_id: Request identifier\n    timeout: Maximum time to wait in seconds\n    poll_interval: How often to check for response in seconds\n\nReturns:\n    Request response if available within timeout, None otherwise",
     "signature": "async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]"
+  },
+  {
+    "name": "QueueService.withdraw_request",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/service.py",
+    "module": "agent_builder_sdk.message_queue.service",
+    "docstring": "Withdraw a request that has not started, so that it never runs.\n\nA caller that waits for its response gets none and runs into its timeout.\n\nArgs:\n    request_id: ID of the request\n\nReturns:\n    True if the request was withdrawn. False if it has started or the queue does not\n    hold it.\n\nRaises:\n    NotImplementedError: If the request queue does not implement ``withdraw``.",
+    "signature": "async withdraw_request(request_id: str) -> bool"
   },
   {
     "name": "send_message",

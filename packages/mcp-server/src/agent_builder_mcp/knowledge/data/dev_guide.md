@@ -2209,6 +2209,8 @@ server = AgentRuntimeServer(
 
 To keep a turn of your own out of conversation history, call `QueueService.submit_request(..., persist=False)`. The request and its response are still written to the queue's files in the storage directory. The flag has an effect with an orchestrator (`AsyncBaseOrchestrator` or `BaseOrchestrator`) that stores history with `ConversationHookProvider`. A custom sync agent that runs the turn on its own thread must copy the caller's context to that thread.
 
+When nobody waits for the reply of a turn of your own, pass `reply_expected=False`: the turn gets no reply deadline, and its suggestion chips stay off the next chat reply. To start the turn once only, also after a restart, choose its `request_id`: the queue raises `ValueError` for an ID that it holds already. `QueueService.withdraw_request(request_id)` takes back a turn that has not started, and returns `False` when it has.
+
 ## HITL (Human-in-the-Loop) Task FAQs
 
 ### What are HITL (Human-in-the-Loop) Tasks?

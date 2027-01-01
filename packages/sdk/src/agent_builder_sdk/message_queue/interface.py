@@ -185,6 +185,9 @@ class RequestQueue(ABC):
 
         Returns:
             True if request was successfully enqueued, False otherwise
+
+        Raises:
+            ValueError: If the queue already holds a request with this ID
         """
         pass
 
@@ -227,6 +230,25 @@ class RequestQueue(ABC):
             True if request was successfully updated, False otherwise
         """
         pass
+
+    async def withdraw(self, request_id: str) -> bool:
+        """
+        Withdraw a request that is still PENDING, so that it is never dequeued.
+
+        The request gets the status FAILED. The check and the update must be one step for
+        ``dequeue``. Not abstract: a subclass that implements only the abstract methods stays
+        valid.
+
+        Args:
+            request_id: Identifier of the request to withdraw
+
+        Returns:
+            True if the request was withdrawn, False if it is unknown or not PENDING
+
+        Raises:
+            NotImplementedError: If the queue does not override this method
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement withdraw")
 
     @abstractmethod
     async def get_request(self, request_id: str) -> Optional[QueueRequest]:
