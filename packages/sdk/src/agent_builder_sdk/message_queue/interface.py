@@ -188,6 +188,25 @@ class RequestQueue(ABC):
         """
         pass
 
+    async def enqueue_new(self, request: QueueRequest) -> bool:
+        """
+        Add a request, unless the queue already holds one with its ID, whatever its status.
+
+        The check and the insert must be one step for other callers. Not abstract: a subclass that
+        implements only the abstract methods stays valid.
+
+        Args:
+            request: The request to add to the queue
+
+        Returns:
+            True if request was successfully enqueued, False otherwise
+
+        Raises:
+            ValueError: If the queue already holds a request with this ID
+            NotImplementedError: If the queue does not override this method
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement enqueue_new")
+
     @abstractmethod
     async def dequeue(self, timeout: Optional[float] = None) -> Optional[QueueRequest]:
         """
@@ -227,6 +246,25 @@ class RequestQueue(ABC):
             True if request was successfully updated, False otherwise
         """
         pass
+
+    async def withdraw(self, request_id: str) -> bool:
+        """
+        Withdraw a request that is still PENDING, so that it is never dequeued.
+
+        The request gets the status FAILED. The check and the update must be one step for
+        ``dequeue``. Not abstract: a subclass that implements only the abstract methods stays
+        valid.
+
+        Args:
+            request_id: Identifier of the request to withdraw
+
+        Returns:
+            True if the request was withdrawn, False if it is unknown or not PENDING
+
+        Raises:
+            NotImplementedError: If the queue does not override this method
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement withdraw")
 
     @abstractmethod
     async def get_request(self, request_id: str) -> Optional[QueueRequest]:

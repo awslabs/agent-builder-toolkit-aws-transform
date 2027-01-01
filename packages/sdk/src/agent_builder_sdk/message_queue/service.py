@@ -9,6 +9,7 @@ response store, and processing loop coordination.
 
 import asyncio
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -91,6 +92,8 @@ class QueueService:
         priority: RequestPriority = RequestPriority.NORMAL,
         agent_instance_id: str | None = None,
         persist: bool = True,
+        request_id: Optional[str] = None,
+        reply_expected: bool = True,
     ) -> str:
         """
         Submit a new request to the queue.
@@ -107,11 +110,24 @@ class QueueService:
                 agent that runs the turn on its own thread must copy the caller's context to it.
                 Suggestions that the turn adds are in the metadata of its response, not on the
                 next message/send reply.
+            request_id: ID of the request, for a caller that must submit it once only, also after
+                a restart. A new UUID by default.
+            reply_expected: False when nobody waits for the reply of the turn. A turn with a
+                ``user_id`` then runs without the reply deadline (``turn_deadline``) and without
+                the note that tells the user how to resume it (``turn_error_note``). Suggestions
+                that it adds are in the metadata of its response, as with ``persist=False``.
 
         Returns:
             Request ID of the submitted request
+
+        Raises:
+            ValueError: If the queue already holds a request with ``request_id``, whatever its
+                status.
+            NotImplementedError: If ``request_id`` is given and the request queue does not
+                implement ``enqueue_new``.
         """
         request = QueueRequest(
+            request_id=request_id or str(uuid.uuid4()),
             message=message,
             context={
                 "user_id": user_id,
@@ -121,6 +137,7 @@ class QueueService:
                 "task_id": task_id,
                 "transaction_id": transaction_id.get(),
                 "persist": persist,
+                "reply_expected": reply_expected,
             },
             priority=priority,
         )
@@ -128,12 +145,33 @@ class QueueService:
         with bound_contextvars(**{"queue.request.id": request.request_id}):
             logger.info("Submitting request")
             logger.debug(f"Request: {request}")
-            success = await self.request_queue.enqueue(request)
+            if request_id:
+                success = await self.request_queue.enqueue_new(request)
+            else:
+                success = await self.request_queue.enqueue(request)
             if not success:
                 raise RuntimeError(f"Failed to enqueue request {request.request_id}")
 
             logger.info(f"Submitted request {request.request_id}")
             return request.request_id
+
+    async def withdraw_request(self, request_id: str) -> bool:
+        """
+        Withdraw a request that has not started, so that it never runs.
+
+        A caller that waits for its response gets none and runs into its timeout.
+
+        Args:
+            request_id: ID of the request
+
+        Returns:
+            True if the request was withdrawn. False if it has started or the queue does not
+            hold it.
+
+        Raises:
+            NotImplementedError: If the request queue does not implement ``withdraw``.
+        """
+        return await self.request_queue.withdraw(request_id)
 
     async def get_request_status(self, request_id: str) -> Optional[RequestStatus]:
         """

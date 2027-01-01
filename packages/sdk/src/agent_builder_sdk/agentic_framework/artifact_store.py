@@ -6,9 +6,9 @@ Artifact storage management for agentic framework.
 
 import logging
 import os
-from typing import cast
+from typing import Iterable, cast
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from agent_builder_sdk.agentic_framework.agentic_api_helper import AgenticApiHelper
 from agent_builder_sdk.agentic_framework.api_model import CategoryType
@@ -23,6 +23,9 @@ from agent_builder_types import type_defs as abt
 from agent_builder_types.literals import CategoryTypeType, FileTypeType, VisibilityType
 
 logger = logging.getLogger(__name__)
+
+# ValidationException: the text is not an ID at all.
+_ARTIFACT_NOT_FOUND_CODES = frozenset({"ResourceNotFoundException", "ValidationException"})
 
 
 class ArtifactStore(AgenticApiHelper):
@@ -173,6 +176,32 @@ class ArtifactStore(AgenticApiHelper):
             self._raise_for_customer_config_error(e, message)
             logger.exception(message)
             raise
+
+    def check_artifacts(self, artifact_ids: Iterable[str]) -> list[str]:
+        """Return one line for each ID that is not a finished artifact of this job.
+
+        The list is empty when all are. The service looks an ID up in this job only, so an
+        artifact of another job is not found. A lookup that fails for another reason (a
+        throttled or denied call) also gives a line, which says so.
+        """
+        problems = []
+        for artifact_id in artifact_ids:
+            try:
+                present = self.get_artifact_metadata(artifact_id)["isS3ObjectPresent"]
+            except UserBaseAgentError as e:
+                problems.append(f"{artifact_id}: could not be checked ({e.user_facing_message})")
+            except ClientError as e:
+                code = e.response["Error"]["Code"]
+                if code in _ARTIFACT_NOT_FOUND_CODES:
+                    problems.append(f"{artifact_id}: not an artifact of this job ({code})")
+                else:
+                    problems.append(f"{artifact_id}: could not be checked ({code})")
+            except BotoCoreError as e:
+                problems.append(f"{artifact_id}: could not be checked ({e})")
+            else:
+                if not (present.get("privateBucket") or present.get("publicBucket")):
+                    problems.append(f"{artifact_id}: its upload is not finished")
+        return problems
 
     def download_artifact(
         self,

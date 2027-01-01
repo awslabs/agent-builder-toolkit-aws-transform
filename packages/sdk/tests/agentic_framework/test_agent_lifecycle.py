@@ -249,6 +249,32 @@ class TestAgentInstanceManager:
         call_args = agent_instance_manager.client.list_agent_instances.call_args[1]
         assert call_args["agentFilter"] == {"requesterAgentInstanceId": "requester-123"}
 
+    def test_invoke_agent_returns_the_instance_id(self, agent_instance_manager):
+        agent_instance_manager.client.invoke_agent.return_value = {"agentInstanceId": "new-1"}
+
+        assert agent_instance_manager.invoke_agent("schema-agent") == "new-1"
+
+        [call] = agent_instance_manager.client.invoke_agent.call_args_list
+        assert call.kwargs["agentId"] == "schema-agent"
+        assert "inputPayload" not in call.kwargs
+        assert call.kwargs["requestContext"]["agentInstanceId"] == "test-agent"
+
+    def test_invoke_agent_sends_the_input(self, agent_instance_manager):
+        agent_instance_manager.client.invoke_agent.return_value = {"agentInstanceId": "new-1"}
+
+        agent_instance_manager.invoke_agent("schema-agent", '{"planStepId": "1"}')
+
+        call = agent_instance_manager.client.invoke_agent.call_args
+        assert call.kwargs["inputPayload"] == {"serializedPayload": '{"planStepId": "1"}'}
+
+    def test_invoke_agent_raises_the_client_error(self, agent_instance_manager):
+        agent_instance_manager.client.invoke_agent.side_effect = ClientError(
+            {"Error": {"Code": "ResourceNotFoundException", "Message": "unknown"}}, "InvokeAgent"
+        )
+
+        with pytest.raises(ClientError, match="ResourceNotFoundException"):
+            agent_instance_manager.invoke_agent("unknown")
+
     def test_stop_agent_success(self, agent_instance_manager):
         """Test successful stop_agent operation."""
         expected_response = {"agentInstanceId": "test-agent", "status": "STOPPING"}

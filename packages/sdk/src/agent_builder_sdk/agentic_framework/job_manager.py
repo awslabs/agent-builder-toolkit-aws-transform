@@ -5,6 +5,7 @@ Job management using agentic framework.
 """
 
 import logging
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, Optional
 
@@ -113,6 +114,27 @@ class JobManager(AgenticApiHelper):
             return status_details.get("status", "UNKNOWN")
         except Exception as e:
             logger.error(f"Error getting job status: {e}")
+            raise
+
+    def create_worklog(self, plan_step_id: str, description: str) -> None:
+        """Add a row to the worklog of a plan step. The user of the job sees it.
+
+        Args:
+            plan_step_id: The ID of the plan step.
+            description: The text of the row, 1 to 250 characters.
+
+        Raises:
+            Exception: If there's an error creating the row
+        """
+        worklog: Dict[str, Any] = {
+            "timestamp": datetime.now(timezone.utc),
+            "description": description,
+            "attributeMap": {"STEP_ID": plan_step_id},
+        }
+        try:
+            self.client.create_worklog(**self._inject_request_context({"worklog": worklog}))
+        except Exception as e:
+            logger.error(f"Error creating a worklog for plan step {plan_step_id}: {e}")
             raise
 
     def transition_to_executing_if_assessing(self) -> None:

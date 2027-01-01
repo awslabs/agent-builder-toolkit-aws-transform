@@ -253,7 +253,7 @@
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
     "docstring": "Manages agent instance lifecycle operations.",
     "signature": "AgentInstanceManager(**kwargs)",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  invoke_agent(agent_id: str, agent_input: Optional[str] = None) -> str\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
   },
   {
     "name": "AgentInstanceManager.get_status",
@@ -262,6 +262,14 @@
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
     "docstring": "Get the status of any agent instance by its ID.\n\nArgs:\n    agent_instance_id: The unique identifier of the agent instance.\n\nReturns:\n    dict: The agent instance status response from the API.\n\nRaises:\n    Exception: If there's an error retrieving the agent instance status.",
     "signature": "get_status(agent_instance_id: str) -> dict"
+  },
+  {
+    "name": "AgentInstanceManager.invoke_agent",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
+    "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
+    "docstring": "Start a new instance of a registered agent.\n\nArgs:\n    agent_id: The ID of the registered agent. Its latest active version is used.\n    agent_input: The input of the instance, which its GetAgentInstance response returns.\n\nReturns:\n    str: The ID of the new agent instance.\n\nRaises:\n    Exception: If there's an error invoking the agent.",
+    "signature": "invoke_agent(agent_id: str, agent_input: Optional[str] = None) -> str"
   },
   {
     "name": "AgentInstanceManager.is_invoked",
@@ -579,7 +587,15 @@
     "module": "agent_builder_sdk.agentic_framework.artifact_store",
     "docstring": "Manages artifact storage operations.",
     "signature": "ArtifactStore()",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_artifacts(agent_instance_id: str, category: CategoryType | None = None, next_token: str | None = None, max_results: int | None = None) -> abt.ListArtifactsResponseTypeDef\n  upload_artifact(content: bytes, digest: str, artifact_id: str | None = None, category_type: CategoryTypeType | None = None, file_type: FileTypeType | None = None, plan_step_id: str | None = None, label: str | None = None, *, source_file_path: str | None = None, file_name: str | None = None, description: str | None = None, visibility: VisibilityType = 'INTERNAL', schema_type: str | None = None) -> str\n  get_artifact_metadata(artifact_id: str) -> abt.GetArtifactMetadataResponseTypeDef\n  download_artifact(artifact_id: str, destination_file_path: str, *, visibility: VisibilityType | None = None) -> None"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_artifacts(agent_instance_id: str, category: CategoryType | None = None, next_token: str | None = None, max_results: int | None = None) -> abt.ListArtifactsResponseTypeDef\n  upload_artifact(content: bytes, digest: str, artifact_id: str | None = None, category_type: CategoryTypeType | None = None, file_type: FileTypeType | None = None, plan_step_id: str | None = None, label: str | None = None, *, source_file_path: str | None = None, file_name: str | None = None, description: str | None = None, visibility: VisibilityType = 'INTERNAL', schema_type: str | None = None) -> str\n  get_artifact_metadata(artifact_id: str) -> abt.GetArtifactMetadataResponseTypeDef\n  check_artifacts(artifact_ids: Iterable[str]) -> list[str]\n  download_artifact(artifact_id: str, destination_file_path: str, *, visibility: VisibilityType | None = None) -> None"
+  },
+  {
+    "name": "ArtifactStore.check_artifacts",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/artifact_store.py",
+    "module": "agent_builder_sdk.agentic_framework.artifact_store",
+    "docstring": "Return one line for each ID that is not a finished artifact of this job.\n\nThe list is empty when all are. The service looks an ID up in this job only, so an\nartifact of another job is not found. A lookup that fails for another reason (a\nthrottled or denied call) also gives a line, which says so.",
+    "signature": "check_artifacts(artifact_ids: Iterable[str]) -> list[str]"
   },
   {
     "name": "ArtifactStore.download_artifact",
@@ -819,7 +835,15 @@
     "module": "agent_builder_sdk.agentic_framework.job_manager",
     "docstring": "Manages job lifecycle operations.",
     "signature": "JobManager(**kwargs)",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  update_job_status(status: JobStatus, status_info: Optional[Dict[str, Any]] = None) -> dict\n  get_job_status() -> str\n  transition_to_executing_if_assessing() -> None"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  update_job_status(status: JobStatus, status_info: Optional[Dict[str, Any]] = None) -> dict\n  get_job_status() -> str\n  create_worklog(plan_step_id: str, description: str) -> None\n  transition_to_executing_if_assessing() -> None"
+  },
+  {
+    "name": "JobManager.create_worklog",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/job_manager.py",
+    "module": "agent_builder_sdk.agentic_framework.job_manager",
+    "docstring": "Add a row to the worklog of a plan step. The user of the job sees it.\n\nArgs:\n    plan_step_id: The ID of the plan step.\n    description: The text of the row, 1 to 250 characters.\n\nRaises:\n    Exception: If there's an error creating the row",
+    "signature": "create_worklog(plan_step_id: str, description: str) -> None"
   },
   {
     "name": "JobManager.get_job_status",
@@ -2593,7 +2617,7 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Abstract base class for request queue implementations.\n\nThis interface defines the contract for request queue implementations,\nsupporting operations like enqueue, dequeue, and request status management.",
     "signature": "RequestQueue()",
-    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async enqueue_new(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async withdraw(request_id: str) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "RequestQueue.clear",
@@ -2618,6 +2642,14 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Add a request to the queue.\n\nArgs:\n    request: The request to add to the queue\n\nReturns:\n    True if request was successfully enqueued, False otherwise",
     "signature": "async enqueue(request: QueueRequest) -> bool"
+  },
+  {
+    "name": "RequestQueue.enqueue_new",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/interface.py",
+    "module": "agent_builder_sdk.message_queue.interface",
+    "docstring": "Add a request, unless the queue already holds one with its ID, whatever its status.\n\nThe check and the insert must be one step for other callers. Not abstract: a subclass that\nimplements only the abstract methods stays valid.\n\nArgs:\n    request: The request to add to the queue\n\nReturns:\n    True if request was successfully enqueued, False otherwise\n\nRaises:\n    ValueError: If the queue already holds a request with this ID\n    NotImplementedError: If the queue does not override this method",
+    "signature": "async enqueue_new(request: QueueRequest) -> bool"
   },
   {
     "name": "RequestQueue.get_request",
@@ -2658,6 +2690,14 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Update the status of a request.\n\nArgs:\n    request_id: Identifier of the request to update\n    status: New status for the request\n    error_message: Optional error message if status is FAILED\n\nReturns:\n    True if request was successfully updated, False otherwise",
     "signature": "async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool"
+  },
+  {
+    "name": "RequestQueue.withdraw",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/interface.py",
+    "module": "agent_builder_sdk.message_queue.interface",
+    "docstring": "Withdraw a request that is still PENDING, so that it is never dequeued.\n\nThe request gets the status FAILED. The check and the update must be one step for\n``dequeue``. Not abstract: a subclass that implements only the abstract methods stays\nvalid.\n\nArgs:\n    request_id: Identifier of the request to withdraw\n\nReturns:\n    True if the request was withdrawn, False if it is unknown or not PENDING\n\nRaises:\n    NotImplementedError: If the queue does not override this method",
+    "signature": "async withdraw(request_id: str) -> bool"
   },
   {
     "name": "RequestStatus",
@@ -2732,7 +2772,7 @@
     "module": "agent_builder_sdk.message_queue.local_queue",
     "docstring": "File-based request queue implementation that persists to disk.\n\nThis implementation uses JSON files to store requests and provides\npersistence across container restarts. It uses file locking\nto ensure thread safety in concurrent environments.",
     "signature": "LocalRequestQueue(storage_path: str = '/tmp/agent_queue')",
-    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async enqueue_new(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async withdraw(request_id: str) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "LocalRequestQueue.clear",
@@ -2755,8 +2795,16 @@
     "kind": "method",
     "file": "agent_builder_sdk/message_queue/local_queue.py",
     "module": "agent_builder_sdk.message_queue.local_queue",
-    "docstring": "Add a task to the queue.",
+    "docstring": "Add a task to the queue. It replaces a task with the same ID.",
     "signature": "async enqueue(task: QueueRequest) -> bool"
+  },
+  {
+    "name": "LocalRequestQueue.enqueue_new",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/local_queue.py",
+    "module": "agent_builder_sdk.message_queue.local_queue",
+    "docstring": "Add a task, unless the queue already holds one with its ID, in one step under the lock.",
+    "signature": "async enqueue_new(task: QueueRequest) -> bool"
   },
   {
     "name": "LocalRequestQueue.get_request",
@@ -2797,6 +2845,14 @@
     "module": "agent_builder_sdk.message_queue.local_queue",
     "docstring": "Update the status of a task.",
     "signature": "async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool"
+  },
+  {
+    "name": "LocalRequestQueue.withdraw",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/local_queue.py",
+    "module": "agent_builder_sdk.message_queue.local_queue",
+    "docstring": "Mark a PENDING task as FAILED, in one step under the lock that dequeue takes.",
+    "signature": "async withdraw(request_id: str) -> bool"
   },
   {
     "name": "LocalResponseStore",
@@ -2862,7 +2918,7 @@
     "module": "agent_builder_sdk.message_queue.service",
     "docstring": "Service manager for request queue operations.\n\nThis class coordinates between the request queue, response store,\nand provides high-level operations for request management.",
     "signature": "QueueService(request_queue: Optional[RequestQueue] = None, response_store: Optional[ResponseStore] = None, storage_path: str = '/tmp/agent_queue')",
-    "description": "Parameters:\n  request_queue: Optional[RequestQueue] (default=None) - Request queue implementation (defaults to LocalRequestQueue)\n  response_store: Optional[ResponseStore] (default=None) - Response store implementation (defaults to LocalResponseStore)\n  storage_path: str (default='/tmp/agent_queue') - Base storage path for default implementations\n\nMethods:\n  async start()\n  async stop()\n  async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True) -> str\n  async get_request_status(request_id: str) -> Optional[RequestStatus]\n  async get_response(request_id: str) -> Optional[QueueResponse]\n  async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]\n  async health_check() -> Dict[str, Any]"
+    "description": "Parameters:\n  request_queue: Optional[RequestQueue] (default=None) - Request queue implementation (defaults to LocalRequestQueue)\n  response_store: Optional[ResponseStore] (default=None) - Response store implementation (defaults to LocalResponseStore)\n  storage_path: str (default='/tmp/agent_queue') - Base storage path for default implementations\n\nMethods:\n  async start()\n  async stop()\n  async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True, request_id: Optional[str] = None, reply_expected: bool = True) -> str\n  async withdraw_request(request_id: str) -> bool\n  async get_request_status(request_id: str) -> Optional[RequestStatus]\n  async get_response(request_id: str) -> Optional[QueueResponse]\n  async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]\n  async health_check() -> Dict[str, Any]"
   },
   {
     "name": "QueueService.get_request_status",
@@ -2909,8 +2965,8 @@
     "kind": "method",
     "file": "agent_builder_sdk/message_queue/service.py",
     "module": "agent_builder_sdk.message_queue.service",
-    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n        Suggestions that the turn adds are in the metadata of its response, not on the\n        next message/send reply.\n\nReturns:\n    Request ID of the submitted request",
-    "signature": "async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True) -> str"
+    "docstring": "Submit a new request to the queue.\n\nArgs:\n    message: The message/request content\n    user_id: User identifier\n    sender: Sender identifier\n    priority: Request priority\n    persist: Whether the turn's messages are written to conversation history. False keeps\n        them out of history only: the request and its response are still written to the\n        queue's storage (files, with the default queue). It takes effect with an\n        orchestrator whose history is written by ConversationHookProvider. A custom sync\n        agent that runs the turn on its own thread must copy the caller's context to it.\n        Suggestions that the turn adds are in the metadata of its response, not on the\n        next message/send reply.\n    request_id: ID of the request, for a caller that must submit it once only, also after\n        a restart. A new UUID by default.\n    reply_expected: False when nobody waits for the reply of the turn. A turn with a\n        ``user_id`` then runs without the reply deadline (``turn_deadline``) and without\n        the note that tells the user how to resume it (``turn_error_note``). Suggestions\n        that it adds are in the metadata of its response, as with ``persist=False``.\n\nReturns:\n    Request ID of the submitted request\n\nRaises:\n    ValueError: If the queue already holds a request with ``request_id``, whatever its\n        status.\n    NotImplementedError: If ``request_id`` is given and the request queue does not\n        implement ``enqueue_new``.",
+    "signature": "async submit_request(message: str, user_id: Optional[str] = None, sender: Optional[str] = None, context_id: Optional[str] = None, task_id: Optional[str] = None, priority: RequestPriority = RequestPriority.NORMAL, agent_instance_id: str | None = None, persist: bool = True, request_id: Optional[str] = None, reply_expected: bool = True) -> str"
   },
   {
     "name": "QueueService.wait_for_response",
@@ -2919,6 +2975,14 @@
     "module": "agent_builder_sdk.message_queue.service",
     "docstring": "Wait for a request response with timeout.\n\nArgs:\n    request_id: Request identifier\n    timeout: Maximum time to wait in seconds\n    poll_interval: How often to check for response in seconds\n\nReturns:\n    Request response if available within timeout, None otherwise",
     "signature": "async wait_for_response(request_id: str, timeout: float = 30.0, poll_interval: float = 0.5) -> Optional[QueueResponse]"
+  },
+  {
+    "name": "QueueService.withdraw_request",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/service.py",
+    "module": "agent_builder_sdk.message_queue.service",
+    "docstring": "Withdraw a request that has not started, so that it never runs.\n\nA caller that waits for its response gets none and runs into its timeout.\n\nArgs:\n    request_id: ID of the request\n\nReturns:\n    True if the request was withdrawn. False if it has started or the queue does not\n    hold it.\n\nRaises:\n    NotImplementedError: If the request queue does not implement ``withdraw``.",
+    "signature": "async withdraw_request(request_id: str) -> bool"
   },
   {
     "name": "send_message",
@@ -3161,7 +3225,7 @@
     "kind": "class",
     "file": "agent_builder_sdk/notification/processors.py",
     "module": "agent_builder_sdk.notification.processors",
-    "docstring": "Example processor that queues subagent status change notifications.\n\nHandles NotificationType.AGENT_STATUS_CHANGE events by queuing them for agent processing\nwhen the status change involves a subagent.",
+    "docstring": "Example processor that queues subagent status change notifications.\n\nHandles NotificationType.AGENT_STATUS_CHANGE events by queuing them for agent processing\nwhen the status change involves a subagent. A subagent that becomes IDLE, or goes from IDLE\nback to RUNNING, is not queued: it has not ended.",
     "signature": "SubagentStatusChangeProcessor(notifier: Notifier[AgentStatusChangeDetail] | None = None)",
     "description": "Parameters:\n  notifier: Notifier[AgentStatusChangeDetail] | None (default=None)\n\nMethods:\n  async process(notification: Notification) -> dict[str, str]"
   },
@@ -4609,6 +4673,72 @@
     "description": "Parameters:\n  args (required)\n  mcp_args: Dict[str, str] (required)"
   },
   {
+    "name": "SubagentDispatcher",
+    "kind": "class",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Gives plan steps to registered subagents, and runs one turn that closes the step when its\nsubagent ends.\n\nPass ``tools`` to the orchestrator, register the dispatcher for\n``NotificationType.AGENT_STATUS_CHANGE``, and await ``resume()`` in the agent factory::\n\n    dispatcher = SubagentDispatcher(storage_dir=\"/app/storage/agent\")\n\n    async def agent_factory(mcp_client, storage_dir, **kwargs):\n        await dispatcher.resume()\n        return create_default_async_orchestrator(\n            mcp_client=mcp_client, storage_dir=storage_dir, custom_tools=dispatcher.tools\n        )\n\n    server = AgentRuntimeServer(\n        agent_factory=agent_factory,\n        storage_dir=\"/app/storage\",\n        checkpoint_strategy=CheckpointStrategy.CONVERSATION,\n        notification_processors={NotificationType.AGENT_STATUS_CHANGE: dispatcher},\n    )\n\nEach plan step has one record, a file under ``storage_dir``. Use a folder inside the server's\n``storage_dir``, so that the checkpoint holds the records and a restarted agent finds them.\n\nThe server has one processor for a notification type, so the dispatcher takes the place of any\nother processor of agent status changes. It ignores subagents that it did not dispatch.",
+    "signature": "SubagentDispatcher(storage_dir: str)",
+    "description": "Parameters:\n  storage_dir: str (required) - Folder for the records, inside the ``storage_dir`` of the server.\n\nMethods:\n  async dispatch_subagent(plan_step_id: str, agent_id: str, brief: str, artifact_ids: Optional[List[str]] = None) -> str\n  async steer_subagent(plan_step_id: str, message: str) -> str\n  async stop_subagent(plan_step_id: str) -> str\n  async process(notification: Notification) -> Dict[str, str]\n  async resume() -> None"
+  },
+  {
+    "name": "SubagentDispatcher.dispatch_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Give one step of the job plan to a registered subagent, which works on it by itself.\n\nReturns when the subagent runs and has replied to the brief, or after about 30 seconds of\nwork. Do not wait or poll for the result: when the subagent ends, you get a turn with its\nreport, and you close the step in that turn. Set the step to IN_PROGRESS, then go on with\nother work or end your turn.\n\nA step has one running subagent at a time. The step ID is the handle for steer_subagent\nand stop_subagent.\n\nArgs:\n    plan_step_id: The ID of the plan step, not its label or name.\n    agent_id: The ID of the registered agent to invoke.\n    brief: All that the subagent must know: the goal, the limits and what to hand back.\n        It sees neither your conversation nor your files.\n    artifact_ids: Artifacts of this job that the subagent needs as input. Each one is\n        checked first. If one of them cannot be used, nothing is dispatched.",
+    "signature": "async dispatch_subagent(plan_step_id: str, agent_id: str, brief: str, artifact_ids: Optional[List[str]] = None) -> str"
+  },
+  {
+    "name": "SubagentDispatcher.process",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Process a status change of an agent instance. The server calls it.",
+    "signature": "async process(notification: Notification) -> Dict[str, str]"
+  },
+  {
+    "name": "SubagentDispatcher.resume",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Pick up what a restart cut. Await it in the agent factory: the server calls the factory\nafter it has restored the checkpoint.\n\nA subagent that ended meanwhile gets its write-up turn. A dispatch that was cut before the\nsubagent had its brief ends as FAILED. A write-up turn that was cut or that failed runs\nagain. It can be called more than once. An error is logged, so the agent still starts.",
+    "signature": "async resume() -> None"
+  },
+  {
+    "name": "SubagentDispatcher.steer_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Send one more instruction to the subagent that works on a plan step.\n\nThe subagent reads it after its current turn. To change the goal, stop the subagent and\ndispatch the step again.\n\nArgs:\n    plan_step_id: The ID of the plan step that you dispatched.\n    message: The instruction. The subagent knows its brief, but not your conversation.",
+    "signature": "async steer_subagent(plan_step_id: str, message: str) -> str"
+  },
+  {
+    "name": "SubagentDispatcher.stop_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Stop the subagent that works on a plan step. You get no turn for it afterwards.\n\nArgs:\n    plan_step_id: The ID of the plan step that you dispatched.",
+    "signature": "async stop_subagent(plan_step_id: str) -> str"
+  },
+  {
+    "name": "StepProgressHook",
+    "kind": "class",
+    "file": "agent_builder_sdk/subagent_dispatch/progress.py",
+    "module": "agent_builder_sdk.subagent_dispatch.progress",
+    "docstring": "Writes what a subagent says before its tool calls to the worklog of its plan step.\n\nAdd it to a subagent that ``SubagentDispatcher`` gives plan steps to::\n\n    subagent.hooks.add_hook(StepProgressHook())\n\nThe user of the job sees the rows while the subagent works, and the orchestrator runs no turn\nfor them. The text of a model call without a tool call is not a row. A row that cannot be\nwritten is logged, and the turn goes on. An agent that got no plan step writes no rows.",
+    "signature": "StepProgressHook() -> None",
+    "description": "Extends: HookProvider\n\nMethods:\n  register_hooks(registry: HookRegistry, **kwargs: Any) -> None"
+  },
+  {
+    "name": "StepProgressHook.register_hooks",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/progress.py",
+    "module": "agent_builder_sdk.subagent_dispatch.progress",
+    "docstring": "",
+    "signature": "register_hooks(registry: HookRegistry, **kwargs: Any) -> None"
+  },
+  {
     "name": "get_subagent",
     "kind": "function",
     "file": "agent_builder_sdk/subagent_server.py",
@@ -4699,9 +4829,9 @@
     "kind": "class",
     "file": "agent_builder_sdk/task/file_task_store.py",
     "module": "agent_builder_sdk.task.file_task_store",
-    "docstring": "File-based task storage using JSON files.\n\nPersistent storage suitable for:\n- Single-instance deployments needing persistence across restarts\n- Development and testing with state preservation\n- Checkpointing task state for recovery\n\nEach task is stored as a separate JSON file named {task_id}.json\nin the configured storage directory.\n\nFor checkpointing: Use the same storage_dir as AgentRuntimeServer\nto ensure tasks are included in checkpoint artifacts and restored\non agent restart or failover.",
+    "docstring": "File-based task storage using JSON files.\n\nPersistent storage suitable for:\n- Single-instance deployments needing persistence across restarts\n- Development and testing with state preservation\n- Checkpointing task state for recovery\n\nEach task is stored as a separate JSON file named {task_id}.json\nin the configured storage directory.\n\nFor checkpointing: Use the same storage_dir as AgentRuntimeServer\nto ensure tasks are included in checkpoint artifacts and restored\non agent restart or failover. Each write goes to a temporary file\n.<random>.tmp that is then renamed to {task_id}.json, so a checkpoint\nnever holds a partial {task_id}.json. The checkpoint does not wait for\nwrites, so a checkpoint taken while a task is written can:\n- lack that task, when the task is new, or on filesystems where a\n  directory scan can miss an entry that is renamed (tmpfs). A later\n  checkpoint can hold it; the final checkpoint at shutdown has no later one.\n- hold the temporary file. list_tasks ignores it after a restore.",
     "signature": "FileTaskStore(storage_dir: str)",
-    "description": "Extends: TaskStore\n\nParameters:\n  storage_dir: str (required) - Directory path where task files will be stored\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None"
+    "description": "Extends: TaskStore\n\nParameters:\n  storage_dir: str (required) - Directory path where task files will be stored\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None\n  async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "FileTaskStore.get_task",
@@ -4710,6 +4840,14 @@
     "module": "agent_builder_sdk.task.file_task_store",
     "docstring": "Retrieve a task from a JSON file.",
     "signature": "async get_task(task_id: str) -> Optional[A2ATask]"
+  },
+  {
+    "name": "FileTaskStore.list_tasks",
+    "kind": "method",
+    "file": "agent_builder_sdk/task/file_task_store.py",
+    "module": "agent_builder_sdk.task.file_task_store",
+    "docstring": "List every task file in the storage directory, ordered by task ID.\n\nThe files are read in a worker thread, so a large store does not block the\nevent loop. A file that cannot be read or parsed as a task is skipped with a\nwarning and the other tasks are still returned; ``get_task`` raises for it.\n\nA task that already exists and that this store instance updates during the\nlisting is always listed: ``store_task`` and ``update_task`` wait for the\ndirectory scan (not for the file reads) before they rename. A task that is\nfirst stored after the directory scan is not in the result. A task that\nanother process, or another store instance on the same directory, writes\nduring the scan can be absent from the result on filesystems where a\ndirectory scan can miss an entry that is renamed (tmpfs).",
+    "signature": "async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "FileTaskStore.store_task",
@@ -4734,7 +4872,7 @@
     "module": "agent_builder_sdk.task.in_memory_task_store",
     "docstring": "In-memory task storage using a dictionary.\n\nFast and simple storage suitable for:\n- Testing and development\n- Single-instance deployments\n- Short-lived tasks that don't need persistence\n\nNote: All tasks are lost when the process restarts.",
     "signature": "InMemoryTaskStore()",
-    "description": "Extends: TaskStore\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None"
+    "description": "Extends: TaskStore\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None\n  async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "InMemoryTaskStore.get_task",
@@ -4743,6 +4881,14 @@
     "module": "agent_builder_sdk.task.in_memory_task_store",
     "docstring": "Retrieve a task from memory.",
     "signature": "async get_task(task_id: str) -> Optional[A2ATask]"
+  },
+  {
+    "name": "InMemoryTaskStore.list_tasks",
+    "kind": "method",
+    "file": "agent_builder_sdk/task/in_memory_task_store.py",
+    "module": "agent_builder_sdk.task.in_memory_task_store",
+    "docstring": "List every task in memory, ordered by task ID.",
+    "signature": "async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "InMemoryTaskStore.store_task",
@@ -4848,7 +4994,7 @@
     "module": "agent_builder_sdk.task.task_store",
     "docstring": "Abstract interface for task storage that consumers implement.",
     "signature": "TaskStore()",
-    "description": "Extends: ABC\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None"
+    "description": "Extends: ABC\n\nMethods:\n  async store_task(task: A2ATask) -> None\n  async get_task(task_id: str) -> Optional[A2ATask]\n  async update_task(task: A2ATask) -> None\n  async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "TaskStore.get_task",
@@ -4857,6 +5003,14 @@
     "module": "agent_builder_sdk.task.task_store",
     "docstring": "Retrieve a task by ID.\n\nArgs:\n    task_id: Task ID to retrieve\n\nReturns:\n    Task if found, None otherwise",
     "signature": "async get_task(task_id: str) -> Optional[A2ATask]"
+  },
+  {
+    "name": "TaskStore.list_tasks",
+    "kind": "method",
+    "file": "agent_builder_sdk/task/task_store.py",
+    "module": "agent_builder_sdk.task.task_store",
+    "docstring": "List every stored task, ordered by task ID (ascending string order).\n\nUse it to find tasks without tracking their IDs elsewhere, for example to\nresume after a restart the tasks whose state is not in\n``agent_builder_sdk.custom_types.task_types.TERMINAL_TASK_STATES``.\n\nNot abstract: a subclass that implements only the abstract methods stays\nvalid. A store that supports listing overrides this method.\n\nReturns:\n    All stored tasks, or an empty list when the store holds none\n\nRaises:\n    NotImplementedError: If the store does not override this method",
+    "signature": "async list_tasks() -> List[A2ATask]"
   },
   {
     "name": "TaskStore.store_task",

@@ -146,15 +146,24 @@ class LocalRequestQueue(RequestQueue):
         self._queue_order.sort(key=priority_key)
 
     async def enqueue(self, task: QueueRequest) -> bool:
-        """Add a task to the queue."""
+        """Add a task to the queue. It replaces a task with the same ID."""
+        return await self._enqueue(task, replace=True)
+
+    async def enqueue_new(self, task: QueueRequest) -> bool:
+        """Add a task, unless the queue already holds one with its ID, in one step under the lock."""
+        return await self._enqueue(task, replace=False)
+
+    async def _enqueue(self, task: QueueRequest, replace: bool) -> bool:
         with bound_contextvars(**{"queue.request.id": task.request_id}):
             logger.info("Attempting to enqueue")
             # Obtain exclusive lock
             async with self._file_lock():
+                logger.info("Attempting to load requests from disk")
+                await self._load_from_disk()  # Load existing requests
+                logger.info("Loaded existing requests from disk")
+                if not replace and task.request_id in self._requests:
+                    raise ValueError(f"The queue already holds a request {task.request_id}")
                 try:
-                    logger.info("Attempting to load requests from disk")
-                    await self._load_from_disk()  # Load existing requests
-                    logger.info("Loaded existing requests from disk")
                     # Add task to memory
                     self._requests[task.request_id] = task
                     logger.info("Added task to memory")
@@ -287,6 +296,23 @@ class LocalRequestQueue(RequestQueue):
                 except Exception as e:
                     logger.error(f"Error updating task {request_id} status: {e}")
                     return False
+
+    async def withdraw(self, request_id: str) -> bool:
+        """Mark a PENDING task as FAILED, in one step under the lock that dequeue takes."""
+        with bound_contextvars(**{"queue.request.id": request_id}):
+            async with self._file_lock():
+                await self._load_from_disk()
+                task = self._requests.get(request_id)
+                if not task or task.status != RequestStatus.PENDING:
+                    return False
+                task.status = RequestStatus.FAILED
+                task.updated_at = task.completed_at = datetime.now(timezone.utc)
+                task.error_message = "Withdrawn before it started"
+                if request_id in self._queue_order:
+                    self._queue_order.remove(request_id)
+                await self._save_to_disk()
+                logger.info(f"Withdrew request {request_id}")
+                return True
 
     async def get_request(self, request_id: str) -> Optional[QueueRequest]:
         """Retrieve a task by its ID."""

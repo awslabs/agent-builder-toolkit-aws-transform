@@ -2209,6 +2209,78 @@ server = AgentRuntimeServer(
 
 To keep a turn of your own out of conversation history, call `QueueService.submit_request(..., persist=False)`. The request and its response are still written to the queue's files in the storage directory. The flag has an effect with an orchestrator (`AsyncBaseOrchestrator` or `BaseOrchestrator`) that stores history with `ConversationHookProvider`. A custom sync agent that runs the turn on its own thread must copy the caller's context to that thread.
 
+When nobody waits for the reply of a turn of your own, pass `reply_expected=False`: the turn gets no reply deadline, and its suggestion chips stay off the next chat reply. To start the turn once only, also after a restart, choose its `request_id`: the queue raises `ValueError` for an ID that it holds already. `QueueService.withdraw_request(request_id)` takes back a turn that has not started, and returns `False` when it has.
+
+### How can my orchestrator give a plan step to a subagent?
+
+Use `SubagentDispatcher`. It gives your orchestrator three tools (`dispatch_subagent`, `steer_subagent`, `stop_subagent`), keeps one durable record for each plan step, and starts one turn that closes the step when the subagent ends. The model does not poll.
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_orchestrator
+from agent_builder_sdk.checkpoint import CheckpointStrategy
+from agent_builder_sdk.custom_types.notification_types import NotificationType
+from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
+from agent_builder_sdk.subagent_dispatch import SubagentDispatcher
+
+STORAGE_DIR = "/tmp/my_agent"
+dispatcher = SubagentDispatcher(storage_dir=STORAGE_DIR)
+
+
+async def agent_factory(mcp_client, storage_dir, **kwargs):
+    await dispatcher.resume()
+    return create_default_async_orchestrator(
+        mcp_client=mcp_client,
+        storage_dir=storage_dir,
+        custom_tools=dispatcher.tools,
+    )
+
+
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    binary_location="agent-builder-agentic-mcp",
+    storage_dir=STORAGE_DIR,
+    checkpoint_strategy=CheckpointStrategy.CONVERSATION,
+    checkpoint_interval=1,
+    notification_processors={NotificationType.AGENT_STATUS_CHANGE: dispatcher},
+)
+```
+
+- `dispatch_subagent` checks the input artifacts, invokes the agent, waits until it runs (up to two minutes), and sends it the brief. It returns when the subagent has replied, which an SDK subagent does after about 30 seconds of work at the latest. An artifact that is not a finished artifact of this job is named, and nothing is dispatched. A step has one running subagent at a time.
+- `steer_subagent` sends one more instruction. `stop_subagent` stops the subagent. A subagent that ends as `STOPPED`, whoever stopped it, starts no turn.
+- When the subagent ends, your orchestrator gets one turn, in the conversation that dispatched the step, with the brief and the report. In that turn the model writes a worklog and sets the step to `SUCCEEDED` or `FAILED`. A second end event starts no second turn.
+- When the platform loses contact with the subagent (`UNRESPONSIVE`), your orchestrator gets a turn that tells the model to read its status, and to stop it if it is still lost. If the contact is back before that turn starts, there is no turn. The step stays with the subagent until it ends or is stopped.
+- After a restart, `resume()` reads the records: a subagent that ended meanwhile gets its turn, a dispatch that a crash cut before the brief was sent ends as `FAILED`, and a turn that was cut or that failed runs again (at most three times in all). A normal shutdown during `dispatch_subagent` cancels the call: the subagent is stopped, and no turn follows. With the sync `BaseOrchestrator` such a shutdown counts as a crash: the next start stops the subagent, and its turn says so. The records are files in `storage_dir`, so a new container has only those of the last checkpoint.
+- The subagent must end its own instance: `update_agent_instance` with `COMPLETED` or `FAILED` and its result as `agent_output`. The brief tells it so. An SDK subagent that has the AWS Transform MCP tools can do it. Run it on `AgentRuntimeServer`, which answers each message within 28 seconds and goes on with the work. `StatelessAgentRuntimeServer` ends the turn then. An agent of another kind that answers later gets the message again, up to four times.
+- The orchestrator must be registered with `"notificationsEnabled": "ENABLED"`, because the end of a subagent arrives as an event.
+- The subagent's instance starts with the input `{"planStepId": "..."}`. An `inputPayloadSchema` that you register for the subagent must allow this key.
+- The dispatcher takes the place of any other processor of `AGENT_STATUS_CHANGE`. It ignores subagents that it did not dispatch.
+
+### How can the user see what a subagent does while it works?
+
+To show the user what a subagent does while it works, add `StepProgressHook` to the subagent. What the subagent says before its tool calls becomes rows in the worklog of its plan step, and your orchestrator runs no turn for them.
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_subagent
+from agent_builder_sdk.subagent_dispatch import StepProgressHook
+
+
+def agent_factory(mcp_client, storage_dir, **kwargs):
+    subagent = create_default_async_subagent(
+        mcp_client=mcp_client,
+        system_prompt=(
+            "You convert schemas. Before each tool call, say in one short sentence what you do "
+            "next. The user of the job reads it."
+        ),
+    )
+    subagent.hooks.add_hook(StepProgressHook())
+    return subagent
+```
+
+- The user sees the text as the model wrote it. A text over 250 characters is cut. A text without a tool call is not a row.
+- Do not also ask the subagent to call the tool `create_worklog` for its progress: the user would read everything twice.
+- The tool calls wait until the row is written, 5 seconds at most. A row that cannot be written is logged, and the turn goes on.
+- The hook takes the plan step from the input of its own instance, where `SubagentDispatcher` puts it. An agent without it writes no rows.
+
 ## HITL (Human-in-the-Loop) Task FAQs
 
 ### What are HITL (Human-in-the-Loop) Tasks?

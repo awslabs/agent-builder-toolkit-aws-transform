@@ -95,7 +95,8 @@ class QueueRequestHandler(RequestHandler):
         # Dequeued turns whose messages are stored. A turn submitted with persist=False is not
         # counted, so a value above zero means the conversation has started.
         self.persisted_turns_started = 0
-        # Suggestions of the current persist=False turn, for its stored response.
+        # Suggestions of the current turn when it is not stored or nobody waits for its reply,
+        # for its stored response.
         self._turn_suggestions: Optional[List[str]] = None
 
     async def receive_request(self) -> Optional[Dict[str, Any]]:
@@ -142,6 +143,7 @@ class QueueRequestHandler(RequestHandler):
                 "created_at": request.created_at.isoformat(),
                 "transaction_id": request.context.get("transaction_id"),
                 "persist": persist,
+                "reply_expected": request.context.get("reply_expected", True),
             }
         except Exception as e:
             logger.error(f"Error receiving request from queue: {e}")
@@ -308,7 +310,10 @@ class QueueRequestHandler(RequestHandler):
                         )
 
                         persist = message_data.get("persist", True)
-                        if classify_source(conv_context)[1] is MessageSourceType.USER:
+                        reply_expected = message_data.get("reply_expected", True)
+                        shares_chips = persist and reply_expected
+                        source_type = classify_source(conv_context)[1]
+                        if reply_expected and source_type is MessageSourceType.USER:
                             deadline_token = turn_deadline.set(
                                 self._reply_deadline(
                                     message_data.get("created_at"), bool(req_context.sender)
@@ -326,14 +331,14 @@ class QueueRequestHandler(RequestHandler):
                         persist_token = conversation_persist.set(persist)
                         try:
                             # Any message/send reply built meanwhile takes the shared suggestions,
-                            # so a turn that is not a user's keeps its own out of them.
-                            with nullcontext() if persist else turn_scope():
+                            # so a turn whose reply nobody reads keeps its own out of them.
+                            with nullcontext() if shares_chips else turn_scope():
                                 if hasattr(agent, "process_message_async"):
                                     result = await agent.process_message_async(request)
                                 else:
                                     result = await asyncio.to_thread(agent.process_message, request)
                                 self._turn_suggestions = (
-                                    None if persist else get_and_consume_suggestions()
+                                    None if shares_chips else get_and_consume_suggestions()
                                 )
                         finally:
                             conversation_persist.reset(persist_token)

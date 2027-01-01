@@ -127,6 +127,30 @@ class AgentInstanceManager(AgenticApiHelper):
             )
             raise
 
+    def invoke_agent(self, agent_id: str, agent_input: Optional[str] = None) -> str:
+        """Start a new instance of a registered agent.
+
+        Args:
+            agent_id: The ID of the registered agent. Its latest active version is used.
+            agent_input: The input of the instance, which its GetAgentInstance response returns.
+
+        Returns:
+            str: The ID of the new agent instance.
+
+        Raises:
+            Exception: If there's an error invoking the agent.
+        """
+        try:
+            request: Dict[str, Any] = {"agentId": agent_id}
+            if agent_input is not None:
+                request["inputPayload"] = {"serializedPayload": agent_input}
+            response = self.client.invoke_agent(**self._inject_request_context(request))
+            return response["agentInstanceId"]
+
+        except Exception:
+            logger.error(f"Encountering error when invoking agent[{agent_id}]")
+            raise
+
     def stop_agent(self, agent_instance_id: str) -> dict:
         """Stop the agent instance by its ID.
 
