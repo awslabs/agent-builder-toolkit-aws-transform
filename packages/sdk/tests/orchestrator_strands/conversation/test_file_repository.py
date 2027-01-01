@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the FileMultiSourceConversationRepository class."""
 
+import contextvars
 import copy
 import json
 import os
@@ -31,7 +32,11 @@ from agent_builder_sdk.orchestrator_strands.conversation.repository import (
     conversation_source_id,
     conversation_source_type,
 )
-from agent_builder_sdk.utils import INTERRUPTED_TURN_TEXT
+from agent_builder_sdk.utils import (
+    INTERRUPTED_TURN_TEXT,
+    RUNNING_TOOL_TEXT,
+    RUNNING_TURN_TEXT,
+)
 
 
 @pytest.fixture
@@ -553,6 +558,108 @@ def test_user_view_answers_every_open_tool_use_of_one_notification_message(
         ("B", "success", "ok") if answered else ("B", "error", TOOL_REPAIR_TEXT),
         ("C", "error", TOOL_REPAIR_TEXT),
     ]
+
+
+def _start_notification_turn(
+    repository: FileMultiSourceConversationRepository, agent: Agent, *messages: Message
+) -> None:
+    """A notification turn starts and stores ``messages``; userA is the source afterwards."""
+    _as_source(MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID)
+    repository.turn_started(agent)
+    for message in messages:
+        repository.add_message_for_agent(message, agent)
+    _as_source(MessageSourceType.USER, "userA")
+
+
+def test_user_view_says_that_the_tool_call_of_a_running_notification_turn_still_runs(
+    repository: FileMultiSourceConversationRepository, mock_agent: Agent
+) -> None:
+    """An earlier turn's open call keeps the interrupted text, and so does this one once its turn
+    is over."""
+    _store_notifications_beside_a_user_turn(
+        repository, mock_agent, _text("user", "an earlier notification"), _tool_uses("old")
+    )
+    _start_notification_turn(
+        repository, mock_agent, _text("user", "HITL task 1 is submitted"), _tool_uses("N1")
+    )
+    before = _stored(repository)
+
+    history = repository.get_conversation_history_for_agent(mock_agent)
+
+    assert _stored(repository) == before
+    assert _pairing_errors([*history, _text("user", "any news?")]) == []
+    assert _tool_result_texts(history) == [
+        ("old", "error", TOOL_REPAIR_TEXT),
+        ("N1", "success", RUNNING_TOOL_TEXT),
+    ]
+    assert history.count(_text("assistant", INTERRUPTED_TURN_TEXT)) == 1  # the earlier turn
+    assert history[-1] == _text("assistant", RUNNING_TURN_TEXT)
+
+    repository.turn_ended(mock_agent)
+    history = repository.get_conversation_history_for_agent(mock_agent)
+
+    assert _tool_result_texts(history)[-1] == ("N1", "error", TOOL_REPAIR_TEXT)
+    assert history[-1] == _text("assistant", INTERRUPTED_TURN_TEXT)
+
+
+def test_user_view_of_a_notification_turn_that_has_stored_only_its_prompt(
+    repository: FileMultiSourceConversationRepository, mock_agent: Agent
+) -> None:
+    _store_notifications_beside_a_user_turn(
+        repository, mock_agent, _text("user", "an earlier notification"), _tool_uses("old")
+    )
+    _start_notification_turn(repository, mock_agent, _text("user", "HITL task 1 is submitted"))
+
+    history = repository.get_conversation_history_for_agent(mock_agent)
+
+    assert _tool_result_texts(history) == [("old", "error", TOOL_REPAIR_TEXT)]
+    assert history[-1] == _text("assistant", RUNNING_TURN_TEXT)
+
+
+def test_user_view_before_a_running_notification_turn_has_stored_anything(
+    repository: FileMultiSourceConversationRepository, mock_agent: Agent
+) -> None:
+    """The last stored call is then an earlier turn's, which is not running."""
+    _store_notifications_beside_a_user_turn(
+        repository, mock_agent, _text("user", "an earlier notification"), _tool_uses("old")
+    )
+    _start_notification_turn(repository, mock_agent)
+
+    history = repository.get_conversation_history_for_agent(mock_agent)
+
+    assert _tool_result_texts(history) == [("old", "error", TOOL_REPAIR_TEXT)]
+    assert history[-1] == _text("assistant", INTERRUPTED_TURN_TEXT)
+
+
+def test_a_running_user_turn_does_not_make_a_notification_tool_call_look_alive(
+    repository: FileMultiSourceConversationRepository, mock_agent: Agent
+) -> None:
+    _as_source(MessageSourceType.USER, "userB")
+    repository.turn_started(mock_agent)
+    _store_notifications_beside_a_user_turn(
+        repository, mock_agent, _text("user", "HITL task 1 is submitted"), _tool_uses("N1")
+    )
+
+    history = repository.get_conversation_history_for_agent(mock_agent)
+
+    assert _tool_result_texts(history) == [("N1", "error", TOOL_REPAIR_TEXT)]
+
+
+def test_the_end_of_another_turn_leaves_the_running_notification_turn_running(
+    repository: FileMultiSourceConversationRepository, mock_agent: Agent
+) -> None:
+    """A streamed turn that lost its client can end in a task without the source variables, where
+    its source reads as NOTIFICATION."""
+    _start_notification_turn(
+        repository, mock_agent, _text("user", "HITL task 1 is submitted"), _tool_uses("N1")
+    )
+    user_agent = Mock(spec=Agent)
+    repository.turn_started(user_agent)
+
+    contextvars.Context().run(repository.turn_ended, user_agent)
+    history = repository.get_conversation_history_for_agent(user_agent)
+
+    assert _tool_result_texts(history) == [("N1", "success", RUNNING_TOOL_TEXT)]
 
 
 def test_user_view_leaves_answered_notification_tool_uses_identical(

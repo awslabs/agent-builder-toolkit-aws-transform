@@ -6,7 +6,7 @@ import logging
 from typing import Any, Optional
 
 from strands.hooks.events import AfterInvocationEvent, BeforeInvocationEvent, MessageAddedEvent
-from strands.hooks.registry import HookProvider, HookRegistry
+from strands.hooks.registry import HookOrder, HookProvider, HookRegistry
 from strands.types.content import Message
 
 from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
@@ -57,6 +57,9 @@ class ConversationHookProvider(HookProvider):
         # After a message is added, store it with source information
         registry.add_callback(MessageAddedEvent, self._on_message_added)
 
+        # First, so that another hook that raises cannot leave the turn marked as running
+        registry.add_callback(AfterInvocationEvent, self._turn_ended, order=HookOrder.SDK_FIRST)
+
         # After agent invocation, save the conversation state
         registry.add_callback(AfterInvocationEvent, self._after_invocation)
 
@@ -76,6 +79,8 @@ class ConversationHookProvider(HookProvider):
         logger.info(
             f"Set conversation history for agent {event.agent.agent_id} with history length: {len(history)}"
         )
+        if conversation_persist.get():
+            self.repository.turn_started(event.agent)
 
     def _on_message_added(self, event: MessageAddedEvent) -> None:
         """
@@ -88,6 +93,11 @@ class ConversationHookProvider(HookProvider):
             return
         # Let the repository handle the message storage based on agent state
         self.repository.add_message_for_agent(event.message, event.agent)
+
+    def _turn_ended(self, event: AfterInvocationEvent) -> None:
+        """Tell the repository that the turn is over."""
+        if conversation_persist.get():
+            self.repository.turn_ended(event.agent)
 
     def _after_invocation(self, event: AfterInvocationEvent) -> None:
         """
