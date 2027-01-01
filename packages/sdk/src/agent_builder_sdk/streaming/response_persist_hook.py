@@ -49,6 +49,7 @@ from agent_builder_sdk.ui_chat.a2ui import forget_surfaces_in, take_surfaces
 from agent_builder_sdk.ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from agent_builder_sdk.util.suggestions_manager import get_and_consume_suggestions
 from agent_builder_sdk.utils import (
+    _BLANK_TEXT_SENTINEL,
     A2A_CHAT_SUGGESTIONS_EXT,
     A2A_MESSAGE_TYPE_EXT,
     A2A_SOURCE_INFORMATION_EXT,
@@ -140,7 +141,8 @@ def _format_tool_uses(
     its args), so the tool step replays on refresh. Parallel tools in one model call are
     listed together (they share one ``tool_message_id``). Returns "" when the call made no
     tool call. Each tool's args are capped at ``_MAX_TOOL_ARGS_CHARS`` so a large input
-    can't bloat history. Args that ``config`` hides or sanitizes are shown as on the stream."""
+    can't bloat history. Args that ``config`` hides or sanitizes are shown as on the stream, and
+    its trailing tools are left out."""
     lines: List[str] = []
     for block in message.get("content", []):
         if not isinstance(block, dict):
@@ -149,6 +151,8 @@ def _format_tool_uses(
         if not isinstance(tool_use, dict):
             continue
         name = tool_use.get("name") or "unknown"
+        if name in config.trailing_tools:
+            continue
         if has_argument_policy(name, config):
             shown = shown_arguments(name, tool_use.get("input"), config)
             if shown is None:
@@ -164,6 +168,15 @@ def _format_tool_uses(
             args = args[:_MAX_TOOL_ARGS_CHARS] + "… (truncated)"
         lines.append(f"Using tool `{name}`\n```json\n{args}\n```")
     return "\n\n".join(lines)
+
+
+def _only_trailing_tools(message: Dict[str, Any], config: StreamingConfig) -> bool:
+    """True when every tool that this model call used is one of ``config.trailing_tools``."""
+    return all(
+        block["toolUse"].get("name") in config.trailing_tools
+        for block in message.get("content", [])
+        if isinstance(block, dict) and isinstance(block.get("toolUse"), dict)
+    )
 
 
 def _reply_tail(text: str, request_state: Any, stop_reason: Optional[str], is_partial: bool = False) -> str:
@@ -330,6 +343,8 @@ class StreamingResponsePersistHook(HookProvider):
             # final_message_id, the id of the text block the adapter streamed in this call. A
             # tool-only step (no narration) has no text and persists nothing here.
             text = _extract_assistant_text(message)
+            if self._config.trailing_tools and text.strip() == _BLANK_TEXT_SENTINEL:
+                text = ""  # the model copied Strands' placeholder for an empty reply
             if text and not is_partial and not is_guardrail:
                 text = _reply_with_artifact_deeplinks(text, event.agent)
             text_id = getattr(stream_state, "final_message_id", None) or str(uuid.uuid4())
@@ -344,6 +359,15 @@ class StreamingResponsePersistHook(HookProvider):
                     # The model wrote no reply: the surfaces are the reply, in a message of their own.
                     text, text_id = tail.lstrip(), str(uuid.uuid4())
                     self._queue_text_message(stream_state, text, text_id)
+                # Text next to trailing tools is stored as a partial like any narration. When the
+                # turn then ends without text, it is stored again under the same id, as the final
+                # response. Another id means that this call streamed a text of its own, which the
+                # message does not hold as text (for example, one with citations).
+                answer, stream_state.trailing_answer = stream_state.trailing_answer, None
+                if is_partial and _only_trailing_tools(message, self._config):
+                    stream_state.trailing_answer = (text_id, text) if text else answer
+                elif answer and text_id == answer[0] and not text and not (is_partial or is_guardrail):
+                    text = _reply_with_artifact_deeplinks(answer[1], event.agent)
             if text:
                 if is_partial or stream_state is None:
                     persisted = await self._safe_persist(

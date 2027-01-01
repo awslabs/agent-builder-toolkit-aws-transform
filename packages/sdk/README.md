@@ -194,6 +194,14 @@ StreamingConfig(argument_hidden_tools={"connect_database"}, tool_argument_saniti
 
 Both apply to the live stream and to the stored copy. The tool and the model keep the full arguments. If the function raises or returns something that is not a mapping, only the tool's name is shown. With a function set, the arguments of a call arrive in one event when the call is complete. Tool names must match exactly; to cover a call whose name the model got wrong, use the function. Both options cover the chat of an orchestrator: the agent's own logs, and a subagent's stream to another agent, can still hold the full arguments.
 
+**Side-effect tools next to the answer**: a model often calls a tool such as `suggest_replies` in the same message as its answer, and then ends the turn without more text. The answer then counts as narration before a tool call, and the turn has no final response. Name such tools in `trailing_tools`:
+
+```python
+StreamingConfig(trailing_tools={"suggest_replies", "create_worklog", "update_job_plan_step"})
+```
+
+Calls of these tools are neither streamed nor stored. When a message calls only such tools and the model then ends the turn without text, the text of that message becomes the final response, with the turn's suggestions. When an A2UI surface is still to be delivered at that point, the surface is the final response, as without the option. List only tools whose result the user does not need to see. This applies to streamed turns, not to `message/send`.
+
 **Concurrency contract**: with streaming on, several users' turns run concurrently on one event loop. Tools and hooks must not keep per-request state in module-level or class-level mutable globals; use a `contextvars.ContextVar` or the per-request `ToolContext` / `invocation_state` instead.
 
 **Factory requirement**: your agent factory must accept and forward `conversation_repository` and `memory_manager` (for example `def agent_factory(mcp_client, storage_dir, **kwargs)` passing both to `create_default_orchestrator`). The server checks this at startup.

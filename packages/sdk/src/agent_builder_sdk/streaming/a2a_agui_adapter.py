@@ -63,6 +63,7 @@ from agent_builder_sdk.streaming.a2a_frame_utils import (
 )
 from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
 from agent_builder_sdk.streaming.tool_arguments import has_argument_policy, shown_arguments
+from agent_builder_sdk.utils import _BLANK_TEXT_SENTINEL
 
 
 @dataclass
@@ -135,6 +136,12 @@ class StreamState:
     # (name, arguments so far, config) of the open tool call when its arguments may not be shown as
     # they are; decided when the call closes.
     held_tool_call: Optional[Tuple[str, Any, StreamingConfig]] = None
+    # Whitespace, or the start of Strands' placeholder for an empty reply, held back until other
+    # text follows it (only with StreamingConfig.trailing_tools).
+    pending_blank: str = ""
+    # (message id, text) that the model wrote next to trailing tools; the persist hook makes it the
+    # final response when the turn ends without text.
+    trailing_answer: Optional[Tuple[str, str]] = None
 
     def __post_init__(self) -> None:
         self.run_id = str(uuid.uuid4())
@@ -261,6 +268,7 @@ def _end_model_call(state: StreamState, out: List[BaseEvent]) -> None:
     _close_open_block(state, out)
     state.tool_message_id = None
     state.reasoning_message_id = None
+    state.pending_blank = ""
 
 
 _CONTENT_EVENTS = (
@@ -328,6 +336,16 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
         return out
 
     if _is_text_delta(event):
+        text = state.pending_blank + event["data"]
+        if (
+            cfg.trailing_tools
+            and state.open_message_id is None
+            and _BLANK_TEXT_SENTINEL.startswith(text.strip())
+        ):
+            # A blank message after the answer would take its place as the last one.
+            state.pending_blank = text
+            return []
+        state.pending_blank = ""
         _start_run_if_needed(state, out)
         _close_reasoning_if_open(state, out)  # answer text closes the reasoning block
         _close_tool_if_open(state, out)  # a text block after a tool block closes the tool
@@ -337,14 +355,14 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
             # this same id (open_message_id itself clears on close).
             state.final_message_id = state.open_message_id
             out.append(TextMessageStartEvent(message_id=state.open_message_id, role="assistant"))
-        out.append(TextMessageContentEvent(message_id=state.open_message_id, delta=event["data"]))
+        out.append(TextMessageContentEvent(message_id=state.open_message_id, delta=text))
         return out
 
     if _is_tool_use_delta(event):
-        if not cfg.emit_tool_calls:
+        tool = event.get("current_tool_use") or {}
+        if not cfg.emit_tool_calls or tool.get("name") in cfg.trailing_tools:
             return []
         _start_run_if_needed(state, out)
-        tool = event.get("current_tool_use") or {}
         tool_id = tool.get("toolUseId")
         if not tool_id:
             return out  # malformed; nothing to anchor the call to

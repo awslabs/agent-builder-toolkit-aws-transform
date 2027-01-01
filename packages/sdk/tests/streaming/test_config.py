@@ -43,5 +43,12 @@ def test_keepalive_must_be_positive(seconds):
         StreamingConfig(keepalive_seconds=seconds)
 
 
+@pytest.mark.parametrize("name", ["argument_hidden_tools", "trailing_tools"])
+def test_tool_names_are_a_collection_that_can_be_read_again(name):
+    with pytest.raises(ValueError, match=f"{name} must be a collection"):
+        StreamingConfig(**{name: "connect"})
+    assert getattr(StreamingConfig(**{name: iter(["a", "b"])}), name) == {"a", "b"}
+
+
 def test_keepalive_is_off_by_default():
     assert StreamingConfig().keepalive_seconds is None
