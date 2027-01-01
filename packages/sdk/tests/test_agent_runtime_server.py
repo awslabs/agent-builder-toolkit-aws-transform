@@ -1985,6 +1985,7 @@ class TestAgentRuntimeServer:
                 assert server.agent is None
 
     @pytest.mark.asyncio
+    @mock.patch("agent_builder_sdk.server.agent_runtime_server.JobManager", MagicMock())
     async def test_finalize_agent_setup_with_different_statuses(self, mock_agent_factory):
         """Test agent setup finalization with different agent statuses."""
         with mock.patch("agent_builder_sdk.server.agent_runtime_server.NotificationHandler"):

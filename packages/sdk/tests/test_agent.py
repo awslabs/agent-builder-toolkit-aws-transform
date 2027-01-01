@@ -21,6 +21,13 @@ def _fresh_event_loop():
     loop.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_real_bedrock_client():
+    """A real client makes botocore drop max_attempts from the shared DEFAULT_BOTO_CONFIG."""
+    with patch("agent_builder_sdk.agent.create_bedrock_client"):
+        yield
+
+
 @patch("agent_builder_sdk.agent.tool_use_prompts.apply_tool_use_prompts")
 def test_agent_initialization_basic(mock_apply_tool_use_prompts):
     """Test that the Agent class can be initialized with basic parameters."""

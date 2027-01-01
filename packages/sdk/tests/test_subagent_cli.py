@@ -263,6 +263,7 @@ class TestSubagentCLIIntegration:
             mock_parser = Mock()
             mock_args = Mock()
             mock_args.local_testing = True
+            mock_args.new_aws_data_path = "/home/amazon/.aws/models"
             mock_args.auth_token_refresh_session_duration = 43200
             mock_parser.parse_args.return_value = mock_args
             mock_create_parser.return_value = mock_parser
@@ -316,6 +317,7 @@ class TestSubagentCLIIntegration:
             mock_parser = Mock()
             mock_args = Mock()
             mock_args.local_testing = False
+            mock_args.new_aws_data_path = "/home/amazon/.aws/models"
             mock_args.auth_token_refresh_session_duration = 43200
             mock_parser.parse_args.return_value = mock_args
             mock_create_parser.return_value = mock_parser
@@ -380,6 +382,7 @@ class TestSubagentCLIIntegration:
             mock_parser = Mock()
             mock_args = Mock()
             mock_args.local_testing = True
+            mock_args.new_aws_data_path = "/home/amazon/.aws/models"
             mock_args.auth_token_refresh_session_duration = 43200
             mock_parser.parse_args.return_value = mock_args
             mock_create_parser.return_value = mock_parser
