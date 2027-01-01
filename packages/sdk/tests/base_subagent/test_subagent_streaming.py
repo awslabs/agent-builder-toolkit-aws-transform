@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for AsyncBaseSubagent.process_message_stream (raw A2A streaming)."""
 
+import asyncio
 from unittest import mock
 
+import pytest
 from strands.models import Model
+from strands.types.exceptions import ConcurrencyException
 
 from agent_builder_sdk.base_subagent.base_subagent import AsyncBaseSubagent
 from agent_builder_sdk.custom_types.orchestrator_agent_types import (
@@ -15,6 +18,7 @@ from agent_builder_sdk.custom_types.orchestrator_agent_types import (
 from agent_builder_sdk.metrics.metrics_config import MetricsConfig
 from agent_builder_sdk.streaming.a2a_frame_utils import extract_raw_event, frame_state
 from agent_builder_sdk.streaming.config import StreamingConfig
+from agent_builder_sdk.util.redact import log_id
 
 
 def _subagent():
@@ -132,6 +136,33 @@ async def test_timeout_yields_failed_terminal():
     ]
     assert frames[-1]["status"]["state"] == "failed"
     assert "too long" in extract_raw_event(frames[-1])["data"].lower()
+
+
+@pytest.mark.parametrize(
+    "error, logged",
+    [
+        (ValueError("boom"), "streaming turn failed for"),
+        (ConcurrencyException("busy"), "stream invocation rejected for"),
+        (None, "streaming turn exceeded 0s budget for"),
+    ],
+)
+async def test_failure_logs_hash_the_user_id(caplog, error, logged):
+    agent = _subagent()
+
+    async def _stream(*args, **kwargs):
+        if error:
+            raise error
+        await asyncio.sleep(10)
+        yield  # pragma: no cover
+
+    agent.stream_async = _stream
+    cfg = StreamingConfig(turn_timeout_seconds=0.05)
+    async for _ in agent.process_message_stream(
+        _request(), conversation_id="alice#ws-1#job-1", cfg=cfg
+    ):
+        pass
+    assert f"{logged} conversation {log_id('alice')}#ws-1#job-1" in caplog.text
+    assert "alice" not in caplog.text
 
 
 async def test_force_stop_response_surfaced_as_final_text():

@@ -7,10 +7,12 @@ a tool that can return a credential calls ``scrub`` itself.
   and any exact secret values the caller passes. The name stays, and JSON stays valid JSON.
 - ``scrub_transfer_error``: the signature and token of presigned URLs and raw S3 error replies.
   Other text is kept, so it is safe on every log record.
+- ``log_id``: a short hash that stands for a user ID in the SDK's logs.
 - ``redact_botocore_credential_logs``: log filters that blank signing headers, request tokens and
   credential response bodies in botocore's DEBUG logs.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -253,6 +255,27 @@ def env_secrets(environ: Optional[Any] = None) -> Set[str]:
     (AWS_SECRET_ACCESS_KEY, ..._API_KEY, ..._PASSWORD, any name that ends in TOKEN)."""
     environ = os.environ if environ is None else environ
     return {value for name, value in environ.items() if re.fullmatch(rf"{_SECRET_NAME}|.*token", name, re.IGNORECASE)}
+
+
+def log_id(value: Optional[str]) -> str:
+    """Return the form in which the SDK logs a user ID: the first 12 hex digits of its SHA-256, or
+    ``-`` when there is none. To find the log lines of a user you know, search for
+    ``log_id("<user id>")``.
+
+    This keeps the ID out of the log text. It does not make the log anonymous: anyone who can guess
+    an ID can compute its hash and compare."""
+    if not value:
+        return "-"
+    # surrogatepass: a lone surrogate from JSON must not make a log call fail.
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def log_conversation_id(conversation_id: Optional[str]) -> str:
+    """Return the log form of a streaming conversation ID (``<userId>#<workspaceId>#<jobId>``): the
+    user ID goes through ``log_id``, workspace and job stay. Split from the right, because a user ID
+    can hold a ``#``."""
+    user_id, *rest = (conversation_id or "").rsplit("#", 2)
+    return "#".join([log_id(user_id), *rest])
 
 
 # A presigned URL is a bearer credential: its signature, tokens and key id go, and the Signature of the

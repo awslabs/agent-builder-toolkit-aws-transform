@@ -3,6 +3,7 @@
 """Tests for StreamingAgentPool (per-source lazy agents for concurrent streaming)."""
 
 import asyncio
+import logging
 import os
 
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
@@ -11,6 +12,7 @@ from agent_builder_sdk.server.streaming_agent_pool import (
     _safe_dir_name,
     _source_field,
 )
+from agent_builder_sdk.util.redact import log_id
 
 USER = MessageSourceType.USER
 SUBAGENT = MessageSourceType.SUBAGENT
@@ -160,6 +162,21 @@ async def test_idle_agent_evicted_after_ttl(tmp_path, monkeypatch):
     a2 = await pool.get_agent("userA", USER)
     assert a2 is not a1
     assert created.count(os.path.join(str(tmp_path), "sources", "userA")) == 2
+
+
+async def test_logs_hash_a_user_id_and_keep_an_agent_instance_id(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    pool, _, clock = make_pool_with_clock(str(tmp_path), ttl=100, monkeypatch=monkeypatch)
+    for _ in range(2):
+        await pool.get_agent("alice", USER)
+        await pool.get_agent("agent-7", SUBAGENT)
+    clock["now"] += 101
+    await pool.get_agent("bob", USER)
+
+    for name in (f"userId {log_id('alice')}", "agentInstanceId agent-7"):
+        for action in ("Created", "Reusing", "Evicted idle"):
+            assert f"{action} streaming agent for {name}" in caplog.text
+    assert "alice" not in caplog.text and "bob" not in caplog.text
 
 
 async def test_active_source_not_evicted(tmp_path, monkeypatch):

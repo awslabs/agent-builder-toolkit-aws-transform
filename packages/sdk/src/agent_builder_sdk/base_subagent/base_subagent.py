@@ -37,6 +37,7 @@ from agent_builder_sdk.custom_types.orchestrator_agent_types import (
 from agent_builder_sdk.interfaces import AsyncBaseAgent, BaseAgent, StreamingCapable
 from agent_builder_sdk.metrics.metrics_config import MetricsConfig
 from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
+from agent_builder_sdk.util.redact import log_conversation_id
 from agent_builder_sdk.utils import _StripReplayedThinking, combine_tools, mcp_session_active
 
 if TYPE_CHECKING:
@@ -335,14 +336,18 @@ class AsyncBaseSubagent(
                 yield frame
         except ConcurrencyException:
             logger.warning(
-                "Concurrent stream invocation rejected for conversation %s", conversation_id
+                "Concurrent stream invocation rejected for conversation %s",
+                log_conversation_id(conversation_id),
             )
             for frame in error_frames(
                 state, "Agent is already processing another request for this session."
             ):
                 yield frame
         except Exception:
-            logger.exception("Sub-agent streaming turn failed for conversation %s", conversation_id)
+            logger.exception(
+                "Sub-agent streaming turn failed for conversation %s",
+                log_conversation_id(conversation_id),
+            )
             for frame in error_frames(
                 state, "An internal error occurred while processing the streaming turn."
             ):
@@ -389,7 +394,7 @@ class AsyncBaseSubagent(
                 logger.warning(
                     "Sub-agent streaming turn exceeded %.0fs budget for conversation %s",
                     cfg.turn_timeout_seconds,
-                    conversation_id,
+                    log_conversation_id(conversation_id),
                 )
                 for frame in error_frames(
                     state, "The request took too long to process and was stopped."

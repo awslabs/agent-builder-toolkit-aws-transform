@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for credential redaction."""
 
+import hashlib
 import json
 import logging
 import random
@@ -15,6 +16,8 @@ from agent_builder_sdk.util.redact import (
     REDACTED,
     TransferErrorFilter,
     env_secrets,
+    log_conversation_id,
+    log_id,
     redact_botocore_credential_logs,
     scrub,
     scrub_transfer_error,
@@ -345,6 +348,24 @@ class TestEnvSecrets:
             "slack-value",
             "hf-value",
         }
+
+
+class TestLogId:
+    def test_is_the_start_of_the_sha256(self):
+        assert log_id("user-1") == hashlib.sha256(b"user-1").hexdigest()[:12]
+        assert log_id("user-1") != log_id("user-2")
+
+    def test_conversation_id_keeps_workspace_and_job(self):
+        for user in ("user-1", "a_example.com#EXT#@b.example"):
+            assert "#" not in log_id(user)
+            assert log_conversation_id(f"{user}#ws-1#job-1") == f"{log_id(user)}#ws-1#job-1"
+
+    def test_no_user(self):
+        assert log_id(None) == log_id("") == log_conversation_id(None) == "-"
+        assert log_conversation_id("#ws-1#job-1") == "-#ws-1#job-1"
+
+    def test_lone_surrogate_does_not_raise(self):
+        assert len(log_id("user-\udcff")) == 12
 
 
 class TestScrubTransferError:
