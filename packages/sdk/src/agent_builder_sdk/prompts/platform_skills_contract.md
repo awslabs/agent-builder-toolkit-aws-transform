@@ -46,9 +46,10 @@ nothing happened. So every unit of work leaves a trace in the platform, not just
    `CRITICAL` approval task and proceed only once the human has answered. The recorded decision
    is the approval; a "go ahead" in chat is not.
 5. **When the platform provides a connector for the data, use it**, hung off the step that needs
-   the data. AccessDenied on data behind a connector means the connector is missing or not yet
-   approved, not that you should try another way in. Where your own instructions give you
-   another path to customer data, follow them.
+   the data (for an S3 bucket, see `s3-connector`). AccessDenied on data behind a connector
+   means the connector is missing, not yet approved or does not allow the call, not that you
+   should try another way in.
+   Where your own instructions give you another path to customer data, follow them.
 6. **Customer-facing output lives only in the artifact store — at every step, not just at the
    end.** The moment a result the user is meant to see is final, upload it as a customer
    deliverable and verify it landed (see artifact-io). A file you only wrote locally or pasted

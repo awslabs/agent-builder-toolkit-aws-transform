@@ -34,6 +34,7 @@ from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy impor
     TransientRetryStrategy,
 )
 from agent_builder_sdk.ui_chat.a2ui import render_a2ui_surface, suggest_replies
+from agent_builder_sdk.utils import get_platform_skills_contract_prompt
 
 
 class TestAgentFactory:
@@ -1267,6 +1268,32 @@ class TestPlatformKnowledge:
         members = _agentic_service_shapes()[response_shape]["members"]
         assert [m for m in members if f'{{"{m}": ' not in taught] == []
 
+    def test_s3_connector_skill_has_an_error_row_for_a_connector_that_is_not_active(self) -> None:
+        skill = (_PLATFORM_SKILLS_DIR / "s3-connector" / "SKILL.md").read_text(encoding="utf-8")
+        seen = [row.split("|")[1] for row in skill.splitlines() if row.startswith("| ")]
+        statuses = set(_agentic_service_shapes()["AccountConnectionStatus"]["enum"]) - {"ACTIVE"}
+
+        assert [s for s in sorted(statuses) if not any(f"`{s}`" in cell for cell in seen)] == []
+
+    def test_contract_sends_the_model_to_the_s3_connector_skill(self) -> None:
+        contract = get_platform_skills_contract_prompt()
+        (rule,) = [r for r in re.split(r"\n(?=\d+\. )", contract) if "provides a connector" in r]
+        assert "`s3-connector`" in rule
+        assert "does not allow the call" in " ".join(rule.split())
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            "or it is the only connector tool you have, use `create_s3_connector_hitl_task`",
+            "If you already have the id of a connector for that bucket, from an earlier step or from "
+            "the user, use it and create no task.",
+            "put the connector id, the bucket, the write path and these limits in its message",
+        ],
+    )
+    def test_s3_connector_skill_keeps_the_rule(self, rule: str) -> None:
+        skill = (_PLATFORM_SKILLS_DIR / "s3-connector" / "SKILL.md").read_text(encoding="utf-8")
+        assert rule in " ".join(skill.split())
+
     def test_packaged_platform_skills_load_strictly(self) -> None:
         names = {Skill.from_file(p, strict=True).name for p in _PLATFORM_SKILLS_DIR.glob("*/SKILL.md")}
         assert names == {
@@ -1278,6 +1305,7 @@ class TestPlatformKnowledge:
             "hitl-loop",
             "job-plan",
             "knowledge-base",
+            "s3-connector",
             "subagent-orchestration",
             "user-chat",
         }
