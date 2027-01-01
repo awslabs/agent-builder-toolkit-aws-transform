@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the BaseOrchestrator class."""
 
+import asyncio
+import logging
 from contextvars import ContextVar
 from typing import Any
 from unittest import mock
@@ -13,6 +15,7 @@ from strands.models import CacheConfig
 from strands.models.bedrock import DEFAULT_READ_TIMEOUT
 from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands.types import PaginatedList
+from strands.types.exceptions import ConcurrencyException
 
 from agent_builder_sdk.custom_types.orchestrator_agent_types import (
     A2AContext,
@@ -34,6 +37,7 @@ from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider imp
 from agent_builder_sdk.orchestrator_strands.hooks.memory_hook_provider import (
     MemoryHookProvider,
 )
+from agent_builder_sdk.util.redact import log_id
 
 _caller_var: ContextVar[str] = ContextVar("caller_var", default="unset")
 
@@ -931,7 +935,7 @@ async def test_stream_message_async_timeout_between_frames_is_persisted_as_timeo
     assert mock_persist.call_args[0][1] == "The request took too long to process and was stopped."
 
 
-def test_stream_message_async_closed_outside_the_loop_keeps_generator_exit(mock_model):
+def test_stream_message_async_closed_outside_the_loop_keeps_generator_exit(mock_model, caplog):
     """Closing the stream with no running loop cannot persist the interruption; it must not
     replace the GeneratorExit with a RuntimeError."""
     import asyncio as _asyncio
@@ -948,9 +952,9 @@ def test_stream_message_async_closed_outside_the_loop_keeps_generator_exit(mock_
     ) as mock_persist:
         gen = orchestrator._stream_message_async(
             "hello",
-            "user-1",
+            "alice",
             MessageSourceType.USER,
-            conversation_id="conv-1",
+            conversation_id="alice#ws-1#job-1",
             a2a_context=A2AContext(context_id="ctx-nl", task_id=None),
         )
         loop = _asyncio.new_event_loop()
@@ -964,6 +968,7 @@ def test_stream_message_async_closed_outside_the_loop_keeps_generator_exit(mock_
             closer.send(None)
 
     mock_persist.assert_not_called()
+    assert f"not persisted for conversation {log_id('alice')}#ws-1#job-1" in caplog.text
 
 
 async def test_stream_message_async_drains_side_events_before_terminal(mock_model):
@@ -1104,6 +1109,64 @@ def test_set_current_source_context(orchestrator):
     # Verify state was set correctly
     orchestrator.state.set.assert_any_call(CURRENT_SOURCE_TYPE_KEY, MessageSourceType.USER)
     orchestrator.state.set.assert_any_call(CURRENT_SOURCE_ID_KEY, "user-123")
+
+
+@pytest.mark.parametrize(
+    "source_type, logged",
+    [(MessageSourceType.USER, log_id("id-123")), (MessageSourceType.SUBAGENT, "id-123")],
+)
+def test_source_context_log_hashes_only_a_user_id(orchestrator, caplog, source_type, logged):
+    caplog.set_level(logging.INFO)
+    orchestrator._set_current_source_context(source_type, "id-123")
+    assert f"{source_type.value} (ID: {logged})" in caplog.text
+
+
+async def _hang(*args, **kwargs):
+    yield {"data": "partial", "delta": {"text": "partial"}}
+    await asyncio.sleep(60)
+
+
+def _failing_stream(error):
+    async def stream(*args, **kwargs):
+        raise error
+        yield  # pragma: no cover
+
+    return stream
+
+
+@pytest.mark.parametrize(
+    "stream, close_early, logged",
+    [
+        (_failing_stream(ValueError("boom")), False, "Streaming turn failed for"),
+        (_failing_stream(ConcurrencyException("busy")), False, "stream invocation rejected for"),
+        (_hang, False, "Streaming turn exceeded 0s budget for"),
+        (_hang, True, "Streaming turn interrupted for"),
+    ],
+)
+async def test_streaming_failure_logs_hash_the_user_id(
+    async_orchestrator, caplog, stream, close_early, logged
+):
+    from agent_builder_sdk.streaming.config import StreamingConfig
+
+    caplog.set_level(logging.DEBUG)
+    with patch.object(async_orchestrator, "stream_async", side_effect=stream), patch(
+        "agent_builder_sdk.streaming.response_persist_hook.persist_stream_error"
+    ):
+        frames = async_orchestrator._stream_message_async(
+            "hello",
+            "alice",
+            MessageSourceType.USER,
+            conversation_id="alice#ws-1#job-1",
+            cfg=StreamingConfig(turn_timeout_seconds=0.05),
+            a2a_context=A2AContext(context_id="ctx-1", task_id=None),
+        )
+        async for _ in frames:
+            if close_early:
+                break
+        await frames.aclose()
+
+    assert f"{logged} conversation {log_id('alice')}#ws-1#job-1" in caplog.text
+    assert "alice" not in caplog.text
 
 
 def test_orchestrator_with_empty_hooks_list(mock_model):

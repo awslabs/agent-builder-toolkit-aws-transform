@@ -70,6 +70,7 @@ from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, Streami
 
 if TYPE_CHECKING:
     from agent_builder_sdk.streaming import StreamState
+from agent_builder_sdk.util.redact import log_conversation_id, log_id
 from agent_builder_sdk.util.suggestions_manager import (
     begin_turn_scope as begin_suggestions_turn_scope,
 )
@@ -342,8 +343,9 @@ class _BaseOrchestrator(StrandsAgent):
         conversation_source_type.set(source_type)
         conversation_source_id.set(source_id)
 
+        logged_id = log_id(source_id) if source_type == MessageSourceType.USER else source_id
         logger.info(
-            f"Set source context for agent {self.agent_id}: {source_type.value} (ID: {source_id})"
+            f"Set source context for agent {self.agent_id}: {source_type.value} (ID: {logged_id})"
         )
 
     def _emit_agent_metrics(self, agent_result: AgentResult) -> None:
@@ -692,7 +694,7 @@ class AsyncBaseOrchestrator(
                         "Streaming turn exceeded %.0fs budget for conversation %s; ending "
                         "with a terminal",
                         cfg.turn_timeout_seconds,
-                        conversation_id,
+                        log_conversation_id(conversation_id),
                     )
                     # The timeout error is this turn's end; a disconnect while it is sent must
                     # not persist a second error.
@@ -702,7 +704,8 @@ class AsyncBaseOrchestrator(
                         yield frame
         except ConcurrencyException:
             logger.warning(
-                "Concurrent stream invocation rejected for conversation %s", conversation_id
+                "Concurrent stream invocation rejected for conversation %s",
+                log_conversation_id(conversation_id),
             )
             # to_a2a_error_frames opens the run + closes any open block before the terminal
             # RUN_ERROR, so the client never gets a failed/final frame with no Task opener or
@@ -726,7 +729,7 @@ class AsyncBaseOrchestrator(
                 logger.info(
                     "Streaming turn %s for conversation %s",
                     "timed out" if timed_out else "interrupted",
-                    conversation_id,
+                    log_conversation_id(conversation_id),
                 )
                 try:
                     loop = asyncio.get_running_loop()
@@ -735,7 +738,7 @@ class AsyncBaseOrchestrator(
                     # the persist, and raising here would replace the original exception.
                     logger.warning(
                         "Interruption not persisted for conversation %s: no running event loop",
-                        conversation_id,
+                        log_conversation_id(conversation_id),
                     )
                 else:
                     task = loop.create_task(
@@ -759,7 +762,9 @@ class AsyncBaseOrchestrator(
             # exception detail (which can carry ARNs, account ids, endpoints, or file paths from
             # Bedrock/MCP errors) stays in the server log only. Persist the same message so a reload
             # matches the live error (parity with the buffered path); best-effort, keyed on run_id.
-            logger.exception("Streaming turn failed for conversation %s", conversation_id)
+            logger.exception(
+                "Streaming turn failed for conversation %s", log_conversation_id(conversation_id)
+            )
             note = state.error_note
             if note.text is not None and note.explains(exc):
                 error_msg = note.text

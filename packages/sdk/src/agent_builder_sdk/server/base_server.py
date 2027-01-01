@@ -49,6 +49,7 @@ from agent_builder_sdk.server.server_models import AgentRuntimeContext
 from agent_builder_sdk.streaming.a2a_frame_utils import STATE_FAILED
 from agent_builder_sdk.streaming.raw_a2a_emitter import status_update
 from agent_builder_sdk.task_handler import TaskHandler
+from agent_builder_sdk.util.redact import log_conversation_id, log_id
 from agent_builder_sdk.utils import extract_message_info
 
 if TYPE_CHECKING:
@@ -384,9 +385,9 @@ class BaseServer(ABC):
         logger.info(
             "Streaming turn: source_type=%s userId=%s agentInstanceId=%s conversation=%s context=%s",
             source_type.value,
-            user_id,
+            log_id(user_id),
             sender,
-            conversation_id,
+            log_conversation_id(conversation_id),
             message.contextId,
         )
         agent = await self._get_agent_for_streaming(source_id, source_type)

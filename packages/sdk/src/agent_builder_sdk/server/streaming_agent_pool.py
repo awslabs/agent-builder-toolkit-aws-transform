@@ -34,6 +34,7 @@ from typing import AsyncIterator, Awaitable, Callable, Dict
 
 from agent_builder_sdk.interfaces import AnyBaseAgent
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
+from agent_builder_sdk.util.redact import log_id
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ class StreamingAgentPool:
         self._agents: Dict[str, AnyBaseAgent] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
         self._last_used: Dict[str, float] = {}
+        # What the logs call each source: a user ID is hashed, an agent instance ID is not.
+        self._log_names: Dict[str, str] = {}
         # In-flight turn count per source. An entry with count > 0 has a turn actively
         # streaming and must never be evicted (eviction would let a concurrent same-source
         # turn build a SECOND agent, bypassing the one-invocation-per-source guarantee).
@@ -113,8 +116,9 @@ class StreamingAgentPool:
 
     async def get_agent(self, source_id: str, source_type: MessageSourceType) -> AnyBaseAgent:
         """Return this source's agent, creating it on first use."""
-        field = _source_field(source_type)
         safe_id = _safe_dir_name(source_id)
+        logged_id = log_id(source_id) if source_type == MessageSourceType.USER else safe_id
+        log_name = f"{_source_field(source_type)} {logged_id}"
 
         self._evict_idle()
 
@@ -122,7 +126,7 @@ class StreamingAgentPool:
         agent = self._agents.get(source_id)
         if agent is not None:
             self._last_used[source_id] = time.monotonic()
-            logger.debug("Reusing streaming agent for %s %s", field, safe_id)
+            logger.debug("Reusing streaming agent for %s", log_name)
             return agent
 
         # Per-source creation lock (double-checked) so two concurrent first turns
@@ -136,10 +140,10 @@ class StreamingAgentPool:
                 os.makedirs(source_storage_dir, exist_ok=True)
                 agent = await self._create_agent(source_storage_dir)
                 self._agents[source_id] = agent
+                self._log_names[source_id] = log_name
                 logger.info(
-                    "Created streaming agent for %s %s (pooled agents: %d)",
-                    field,
-                    safe_id,
+                    "Created streaming agent for %s (pooled agents: %d)",
+                    log_name,
                     len(self._agents),
                 )
             self._last_used[source_id] = time.monotonic()
@@ -185,7 +189,7 @@ class StreamingAgentPool:
             self._locks.pop(sid, None)
             self._last_used.pop(sid, None)
             logger.info(
-                "Evicted idle streaming agent for source %s (pooled agents: %d)",
-                _safe_dir_name(sid),
+                "Evicted idle streaming agent for %s (pooled agents: %d)",
+                self._log_names.pop(sid, "source"),
                 len(self._agents),
             )

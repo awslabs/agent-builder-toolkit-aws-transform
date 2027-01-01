@@ -5184,6 +5184,24 @@
     "description": "Parameters:\n  environ: Optional[Any] (default=None)"
   },
   {
+    "name": "log_conversation_id",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Return the log form of a streaming conversation ID (``<userId>#<workspaceId>#<jobId>``): the\nuser ID goes through ``log_id``, workspace and job stay. Split from the right, because a user ID\ncan hold a ``#``.",
+    "signature": "log_conversation_id(conversation_id: Optional[str]) -> str",
+    "description": "Parameters:\n  conversation_id: Optional[str] (required)"
+  },
+  {
+    "name": "log_id",
+    "kind": "function",
+    "file": "agent_builder_sdk/util/redact.py",
+    "module": "agent_builder_sdk.util.redact",
+    "docstring": "Return the form in which the SDK logs a user ID: the first 12 hex digits of its SHA-256, or\n``-`` when there is none. To find the log lines of a user you know, search for\n``log_id(\"<user id>\")``.\n\nThis keeps the ID out of the log text. It does not make the log anonymous: anyone who can guess\nan ID can compute its hash and compare.",
+    "signature": "log_id(value: Optional[str]) -> str",
+    "description": "Parameters:\n  value: Optional[str] (required)"
+  },
+  {
     "name": "redact_botocore_credential_logs",
     "kind": "function",
     "file": "agent_builder_sdk/util/redact.py",
@@ -5197,7 +5215,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/util/redact.py",
     "module": "agent_builder_sdk.util.redact",
-    "docstring": "Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more\ncharacters replaced by ``<redacted>``. Longer secrets go first, so a secret that holds a\nshorter one is removed whole. To redact credentials in the result of your own tool, return\n``scrub(text, env_secrets())``.",
+    "docstring": "Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more\ncharacters replaced by ``<redacted>``. A named value keeps its name: ``{\"password\": \"...\"}``\nbecomes ``{\"password\": \"<redacted>\"}``, and text that is valid JSON stays valid JSON. Longer\nsecrets go first, so a secret that holds a shorter one is removed whole. To redact credentials in\nthe result of your own tool, return ``scrub(text, env_secrets())``.",
     "signature": "scrub(text: str, secrets: Iterable[str] = ()) -> str",
     "description": "Parameters:\n  text: str (required)\n  secrets: Iterable[str] (default=())"
   },

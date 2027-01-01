@@ -711,7 +711,15 @@ configure_logging()
 logging.getLogger("agent_builder_sdk.messages.message_handler").setLevel(logging.DEBUG)
 ```
 
-The SDK redacts credentials in the output of its `python_repl` tool, not in the results of your own tools or MCP tools. In a tool that can return a credential, return `scrub(text, env_secrets())`, both from `agent_builder_sdk.util.redact`: without `env_secrets()`, a bare value of a secret environment variable is kept.
+The SDK redacts credentials in the output of its `python_repl` tool, not in the results of your own tools or MCP tools. In a tool that can return a credential, return `scrub(text, env_secrets())`, both from `agent_builder_sdk.util.redact`: without `env_secrets()`, a bare value of a secret environment variable is kept. `scrub` keeps the name of a secret and replaces its value, so text that is valid JSON stays valid JSON: `{"password": "..."}` becomes `{"password": "<redacted>"}`.
+
+The SDK's log lines about a user or a conversation show a short hash in place of the user ID, also in a conversation ID (`<hash>#<workspace ID>#<job ID>`). Workspace, job and agent instance IDs are logged as they are. To find the log lines of a user whose ID you know, search for the output of:
+
+```bash
+python -c 'from agent_builder_sdk.util.redact import log_id; print(log_id("<user ID>"))'
+```
+
+The hash is an ID for the log and not an anonymization: anyone who can guess a user ID can compute its hash. The user ID can still be in the lines of your own code, in a whole request that you log at DEBUG, and in file paths: a streaming agent that makes its own conversation or memory store in the factory's `storage_dir` has a folder named after the user, and the SDK logs that path at INFO. Use the shared stores that the server passes to the factory to avoid it.
 
 The MCP instrumentation of the AWS Distro for OpenTelemetry (ADOT) writes the arguments and the result of every MCP tool call onto its spans. To leave them out, set `ATX_OTEL_STRIP_TOOL_PAYLOADS=true` in the environment of the agent. The SDK servers read it when they start, and do not start if it is `true` and the installed ADOT has no MCP instrumentation that they can patch. To keep some arguments, call `strip_tool_payloads(kept_arguments={"update_status": ["status"]})` from `agent_builder_sdk.observability.tool_payloads` before you start the server. Each process needs its own call: if you instrument a Python MCP server that the agent starts as a subprocess, call `strip_tool_payloads()` in that server too. `opentelemetry-instrument` also instruments the Python MCP servers that the agent starts, including `agent-builder-agentic-mcp`, which does not make this call: instrument MCP in the code of the agent instead. Strands spans hold the same data: see the docstring of `strip_tool_payloads` for their setting.
 

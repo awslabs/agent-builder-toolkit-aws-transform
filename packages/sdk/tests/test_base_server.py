@@ -6,6 +6,7 @@ Unit tests for Base Server implementation.
 Tests the BaseServer abstract class functionality including setup_tracing.
 """
 
+import logging
 from typing import Any, Dict, Optional
 from unittest import mock
 
@@ -14,6 +15,7 @@ import pytest
 from agent_builder_sdk.custom_types.server_types import JsonRpcMethods
 from agent_builder_sdk.server.base_server import BaseServer
 from agent_builder_sdk.server.server_models import AgentRuntimeContext
+from agent_builder_sdk.util.redact import log_id
 
 
 class ConcreteBaseServer(BaseServer):
@@ -616,6 +618,19 @@ class TestHandleStreamingIds:
 
         assert captured["conversation_id"] == "user-9#ws-9#job-9"
         assert captured["conversation_id"] != "ctx-1"  # NOT the A2A contextId
+
+    async def test_log_shows_a_hash_in_place_of_the_user_id(self, caplog):
+        caplog.set_level(logging.DEBUG)
+        captured = {}
+        server = self._server_with_capture(captured)
+        resp = await server._handle_streaming(self._params(user_id="alice@example.com"))
+        async for _ in resp.body_iterator:
+            pass
+
+        user = log_id("alice@example.com")
+        assert f"userId={user} agentInstanceId=ATX_CHAT conversation={user}#ws-1#job-1" in caplog.text
+        assert "alice" not in caplog.text
+        assert captured["conversation_id"] == "alice@example.com#ws-1#job-1"  # only the log changes
 
 
 class TestHandleStreamingTerminalGuarantee:

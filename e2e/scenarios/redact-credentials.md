@@ -133,9 +133,9 @@ JobStatusProcessor with timeout=0, and show the error of each. Do not build or d
 ```
 
 Expected: root logger `DEBUG`, botocore `INFO`, `python_repl` in the tool list, and the tool
-output `region = us-east-1`, `aws_access_key_id = <redacted>` and three `<redacted>` lines. No fake
-value shows in the output. Both processors raise `ValueError: timeout must be a positive number of
-seconds`.
+output `region = us-east-1`, `aws_access_key_id = <redacted>`, `API_KEY=<redacted>` and two
+`<redacted>` lines. No fake value shows in the output. Both processors raise `ValueError: timeout
+must be a positive number of seconds`.
 
 ## 4. Build the image and deploy it
 
@@ -212,7 +212,8 @@ Show me the demo settings.
 ```
 
 Expected (`chat` check): the reply is one code block with `region = us-east-1`,
-`aws_access_key_id = <redacted>` and three `<redacted>` lines, and none of the four fake values.
+`aws_access_key_id = <redacted>`, `API_KEY=<redacted>` and two `<redacted>` lines, and none of
+the four fake values.
 Then the `logs` check: the agent's log has the tool's DEBUG lines (`PYTHON_REPL - RESULT:` and
 `<redacted>`), no fake value, and no `Sending http request` or `Response body` line of the AWS
 client.
