@@ -84,7 +84,7 @@ Read these with `read_platform_skill_file(skill_name="a2ui-rendering", path=...)
 
 | Use Case | Component |
 |----------|-----------|
-| Tables | `Table` with columns and rows |
+| Tables | `Table` with columns and rows, and a `Select` or `Input` per row in an editable column |
 | Key-value pairs | `KeyValuePairs` (supports `statusType` on items) |
 | Cards/tiles | `Container` + `SpaceBetween`, `Cards`, `ActionCard` |
 | Forms | `FormField` + input components + `SubmitButton` |
@@ -197,6 +197,86 @@ terminal, and tells you the customer chose not to submit. Inside `SidePanelConte
 Do not put abandoned form values in a cancellation action context and do not try to infer or
 recover them after cancellation.
 
+### Editable Tables and Multi-Step Forms
+
+Use an editable `Table` column when every row needs the same `Select` or `Input`. Use
+`MultiStepForm` when one form is easier to complete in stages. This form has both:
+
+```json
+{
+  "surface_id": "migration-targets",
+  "component_tree": {
+    "component": "MultiStepForm",
+    "activeStep": { "path": "/ui/migrationTargetsStep" },
+    "steps": [
+      {
+        "id": "contact",
+        "content": {
+          "component": "FormField",
+          "label": "Contact email",
+          "children": [{ "component": "Input", "value": { "path": "/form/email" } }]
+        }
+      },
+      {
+        "id": "servers",
+        "content": {
+          "component": "Table",
+          "trackBy": "serverId",
+          "items": { "path": "/data/servers" },
+          "showValidation": { "path": "/__showValidation" },
+          "columnDefinitions": [
+            { "id": "name", "header": "Server", "field": "name" },
+            {
+              "id": "size",
+              "header": "Target size",
+              "field": "size",
+              "editor": {
+                "type": "select",
+                "options": { "path": "/data/sizes" },
+                "valueMap": { "path": "/form/sizeByServer" },
+                "required": true,
+                "ariaLabelTemplate": "Target size for {{name}}"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "nextButtonText": "Next",
+    "previousButtonText": "Back",
+    "submitButtonText": "Submit"
+  },
+  "data_model": {
+    "ui": { "migrationTargetsStep": 0 },
+    "data": {
+      "servers": [{ "serverId": "s-1", "name": "web-01" }, { "serverId": "s-2", "name": "db-01" }],
+      "sizes": [{ "value": "m7g.large", "label": "m7g.large" }, { "value": "r7g.xlarge", "label": "r7g.xlarge" }]
+    },
+    "form": { "sizeByServer": { "s-1": "m7g.large", "s-2": "m7g.large" }, "email": "" },
+    "__showValidation": false
+  }
+}
+```
+
+The submission holds `{"sizeByServer": {"s-1": "m7g.large", "s-2": "r7g.xlarge"}, "email": "..."}`.
+
+- `editor.valueMap` binds to an object under `/form/`. Its keys are the values of the `trackBy`
+  field, so every row needs a unique, non-empty text or number there. Put known or
+  default values in it, and give each editable column its own object.
+- A `required` editor checks every row, also one on another page or outside the filter. Bind the
+  table's `showValidation` to `/__showValidation`, or the customer does not see the error. To
+  make the cell of some rows read-only, name a row field in `editor.disabledField`: a row where it
+  is true does not block the submission.
+- Bind each `activeStep` to its own path outside `/form`, with the initial value `0`. With a
+  literal, or with none, a submission checks every step and not only the visible one.
+- Set `nextButtonText`, `previousButtonText` and `submitButtonText`: a button without its text shows
+  empty.
+- Next checks the `FormField` checks of the visible step; Back checks nothing. So put
+  a table with a `required` editor in the last step, or give every row a value. The last step has a
+  built-in Submit that dispatches `atx:submit`, so add no `SubmitButton`. In a side panel it
+  leaves the panel open.
+- An editable `Table` outside a `MultiStepForm` needs a `SubmitButton`, like any other form.
+
 ### TreeView
 
 Use `TreeView` for expandable hierarchical data. Every item needs a stable, globally unique
@@ -294,7 +374,7 @@ resolves to `false`, the component renders nothing.
 
 `render_a2ui_surface` checks component names, props, required props, value forms (text,
 component list, array, boolean, number), enum values, item keys, the row field names of `Table`
-and `Cards`, function names, IDs, child references, non-breaking spaces, and that every bound
+and `Cards`, the row keys and value maps of an editable `Table`, function names, IDs, child references, non-breaking spaces, and that every bound
 path has an initial value. You still own:
 
 1. The content of a plain `string` prop (for example, `Link` `href`): the tool checks that the
@@ -303,6 +383,8 @@ path has an initial value. You still own:
    props or bound display values; use catalog components for headings, emphasis, and layout.
 3. Use `SpaceBetween` for vertical layouts and `ColumnLayout` (inside a `Container`) for grids.
 4. Every `Image` names a PNG, JPEG, or GIF artifact and has `alt` text that tells what it shows.
+5. Every `MultiStepForm` has its own `activeStep` path outside `/form`, and a `Table` with a
+   `required` editor binds `showValidation`.
 
 ## Surface ID Convention
 

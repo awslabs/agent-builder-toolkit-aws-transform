@@ -126,11 +126,17 @@ serially asking one question per turn.
   across multiple A2UI blocks.
 - Bind collected values under `/form/*`.
 - Initialize every bound path and set `__showValidation` to `false`.
-- Add appropriate `FormField` validation and one `SubmitButton`.
+- Add appropriate `FormField` validation and one `SubmitButton`. A
+  `MultiStepForm` has its own Submit, so it takes none.
 - Use `atx:submit` for forms. Never use `atx:send-message` inside an A2UI
   surface; message suggestions are attached only through `suggest_replies`.
 - Use `MultiStepForm` when several related inputs are easier to complete in
-  stages.
+  stages. Bind its `activeStep` to a path of its own outside `/form`, such as
+  `/ui/accountSetupStep`, with the initial value `0`.
+- Use an editable `Table` column when each row of a list needs the same input,
+  such as a target size for every server. Do not put those inputs in a separate
+  list: the customer needs the row to make the choice. Use separate controls
+  when the inputs do not repeat by row.
 - Every radio group, card selection, select, or other required choice must have
   a sensible default selection. The customer can change it before submitting.
 - Prefill every form control whose value the agent already knows.
@@ -140,11 +146,14 @@ serially asking one question per turn.
   is a hard threshold: the complete form, including its `SubmitButton`, MUST be
   a child of `SidePanelContent`. Inline content should contain only a concise
   explanation and a descriptive trigger such as "Open assessment settings".
+  A `MultiStepForm` can stay inline while no step has more than three controls
+  or long content.
 - Every form rendered inside `SidePanelContent` MUST set its
   `SubmitButton.action` to `atx:submitAndClosePanel`. Do not rely on the
   `SubmitButton` default, because that dispatches plain `atx:submit` and leaves
   the completed panel open. The close-panel action still keeps the panel open
-  when the next surface update contains validation errors or more fields.
+  when the next surface update contains validation errors or more fields. A
+  `MultiStepForm` is exempt: its built-in Submit leaves the panel open.
 - Inline forms must use plain `atx:submit` or the `SubmitButton` default; do
   not use `atx:submitAndClosePanel` outside `SidePanelContent`.
 - Put actual defaults in the initial `/form/*` data model. Placeholder text,
@@ -219,6 +228,9 @@ immediately after that branch is selected.
 - For 25 or more items, enable filtering and pagination and set `pageSize` to
   no more than 25 items. Never render more than 25 items on one table page.
 - Make every meaningful data column sortable.
+- Keep the default `container` variant for a table that stands alone. Use
+  `borderless` inside another container. Set `stickyHeader` only on a
+  `full-page` table.
 - Add a heading directly above a table only when the message contains multiple
   tables and headings are needed to distinguish them. A single table should
   rely on the message or section context rather than a redundant table heading.
@@ -246,7 +258,8 @@ action only when the customer needs the source file. Do not render the same
 content inline, in the side panel, and as an attachment.
 
 Use `SidePanelContent` for long reports, lengthy body text, complex contextual
-material, and forms with more than three controls. This is mandatory for a
+material, and forms with more than three controls, except a `MultiStepForm`
+with at most three controls in each step. This is mandatory for a
 report with three or more tabs or three or more tables: render only a concise
 summary and descriptive panel trigger inline, and place the detailed report
 inside the panel. One compact summary table may remain inline; every detailed
@@ -321,9 +334,10 @@ Before sending:
 - keep readonly information and the interactive form in separate A2UI blocks;
 - combine related controls into one form instead of splitting the form across
   multiple blocks;
-- move forms with more than three controls and long content to a side panel;
-- verify every side-panel form uses `atx:submitAndClosePanel` and every inline
-  form uses plain `atx:submit`;
+- move forms with more than three controls and long content to a side panel,
+  except a `MultiStepForm` with at most three controls in each step;
+- verify every side-panel form except a `MultiStepForm` uses
+  `atx:submitAndClosePanel` and every inline form uses plain `atx:submit`;
 - verify advertised defaults are actual initialized values, not placeholders;
 - omit filtering and pagination below 25 rows; at 25 or more rows, enable both
   and keep every page at 25 rows or fewer;

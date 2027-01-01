@@ -212,3 +212,5 @@ Reserve `atx:submit` for a real form with values bound under `/form/*`.
 When the complete form is rendered inside `SidePanelContent`, its
 `SubmitButton` MUST explicitly set `action: "atx:submitAndClosePanel"`.
 Use plain `atx:submit` (or the SubmitButton default) only for inline forms.
+A `MultiStepForm` is the exception: it has a built-in Submit that dispatches
+`atx:submit`, so it takes no `SubmitButton`, also inside `SidePanelContent`.

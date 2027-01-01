@@ -299,7 +299,7 @@
         "activeStep": {
           "type": "DynamicNumber",
           "default": 0,
-          "description": "Zero-based index of the currently visible step. Bind to a /form path (e.g. /form/__step) for two-way navigation."
+          "description": "Zero-based index of the currently visible step. Bind each MultiStepForm to its own path outside /form (e.g. /ui/migrationWizardStep), with the initial value 0, for two-way navigation and for a submission that validates only the visible step."
         },
         "steps": {
           "type": "array",
@@ -339,7 +339,7 @@
           "description": "Disables the Next/Submit button (e.g. until a required selection is made)"
         }
       },
-      "notes": "Per-step validation: only FormField checks reachable from the active step's contentId subtree are validated before advancing. Back does not trigger validation. The activeStep path is updated automatically on navigation. On the last step, clicking the submit button dispatches atx:submit with the full form data."
+      "notes": "Per-step validation: only FormField checks reachable from the active step's contentId subtree are validated before advancing. Back does not trigger validation. The activeStep path is updated automatically on navigation. If activeStep is a literal, is left out, or does not name a valid step, a submission validates every step. Each MultiStepForm is validated on its own, also inside SidePanelContent. On the last step, clicking the submit button dispatches atx:submit with the full /form data, so the form needs no SubmitButton."
     },
     "SpaceBetween": {
       "description": "Adds even spacing between children",
@@ -635,7 +635,7 @@
       }
     },
     "Table": {
-      "description": "Rows and columns of data. Renders borderless with sticky header. Optionally selectable, searchable, sortable, and paginated.",
+      "description": "Rows and columns of data. Optionally selectable, searchable, sortable, and paginated, with a Select or an Input in each row of an editable column.",
       "props": {
         "columnDefinitions": {
           "type": "array",
@@ -645,7 +645,77 @@
             "header": "string",
             "field": "string",
             "sortable": "boolean (optional) \u2014 set true to make this column sortable by clicking its header",
-            "sortType": "enum 'string' | 'number' (optional) \u2014 'number' sorts numerically (default is locale string compare; ISO yyyy-mm-dd dates sort chronologically as strings)"
+            "sortType": "enum 'string' | 'number' (optional) \u2014 'number' sorts numerically (default is locale string compare; ISO yyyy-mm-dd dates sort chronologically as strings)",
+            "editor": {
+              "type": "object",
+              "description": "Makes the column editable: each row shows a Select or an Input. The value of a row is written to valueMap[row key], where the row key is the value of the trackBy field.",
+              "properties": {
+                "type": {
+                  "type": "enum",
+                  "values": [
+                    "select",
+                    "input"
+                  ],
+                  "required": true
+                },
+                "valueMap": {
+                  "type": "binding to an object under /form/",
+                  "required": true,
+                  "description": "For example {\"path\": \"/form/sizeByServer\"}. The object maps row keys to values. Initialize it with the known values, or {}. Each editable column needs its own object."
+                },
+                "options": {
+                  "type": "array | DataBinding",
+                  "items": {
+                    "value": "string",
+                    "label": "string"
+                  },
+                  "description": "Required for 'select': the options of every row, or a path binding to them."
+                },
+                "required": {
+                  "type": "boolean",
+                  "description": "Blocks submission while an enabled row has no value, also a row on another page or outside the filter. Bind the Table's showValidation to show the error."
+                },
+                "errorText": {
+                  "type": "DynamicString"
+                },
+                "disabled": {
+                  "type": "DynamicBoolean",
+                  "description": "Disables the editor in every row."
+                },
+                "disabledField": {
+                  "type": "string",
+                  "description": "Row field whose truthy value disables the editor of that row."
+                },
+                "placeholder": {
+                  "type": "DynamicString"
+                },
+                "ariaLabelTemplate": {
+                  "type": "string",
+                  "description": "Accessible label with row fields in double braces, e.g. 'Target group for {{name}}'."
+                },
+                "inputType": {
+                  "type": "enum",
+                  "values": [
+                    "text",
+                    "number",
+                    "email",
+                    "url",
+                    "password",
+                    "search"
+                  ],
+                  "default": "text",
+                  "description": "For 'input' only."
+                },
+                "filteringType": {
+                  "type": "enum",
+                  "values": [
+                    "none",
+                    "auto"
+                  ],
+                  "description": "For 'select' only."
+                }
+              }
+            }
           }
         },
         "items": {
@@ -674,7 +744,7 @@
         },
         "trackBy": {
           "type": "string",
-          "description": "Row field used as a stable identity key for selection highlighting. Defaults to selectionValueField if set, else the first column's field."
+          "description": "Row field used as a stable identity key for selection highlighting and for the values of an editable column. Defaults to selectionValueField if set, else the first column's field. With an editable column, every row needs a unique, non-empty text or number in this field."
         },
         "disabledField": {
           "type": "string",
@@ -709,10 +779,29 @@
         "sortingDisabled": {
           "type": "boolean",
           "description": "Globally disables column sorting. Per-column sorting is enabled by setting sortable:true on a columnDefinition."
+        },
+        "showValidation": {
+          "type": "DynamicBoolean",
+          "description": "Bind to /__showValidation path. Gates whether the errors of required editors are displayed."
+        },
+        "variant": {
+          "type": "enum",
+          "values": [
+            "container",
+            "borderless",
+            "full-page"
+          ],
+          "default": "container",
+          "description": "'container' has its own border. Use 'borderless' inside another visual container, and 'full-page' when the table is the primary content of the page."
+        },
+        "stickyHeader": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keeps the header visible while the page scrolls. Use it only with the 'full-page' variant: in a chat message, a modal or a side panel it can overlap the UI around the table."
         }
       },
       "selectAllBehavior": "When selectionType is 'multi', Cloudscape renders a header 'select all' checkbox automatically (no extra prop needed). Its scope is the rows CURRENTLY VISIBLE in the table: with filtering active it covers the filtered set, and with pagination enabled it covers the CURRENT PAGE only (e.g. 10 rows at pageSize 10), not the whole dataset \u2014 this is standard Cloudscape behavior. To select more, the user pages through and select-alls each page, or clears the filter first. Crucially, selections ACCUMULATE and PERSIST across page and filter changes: because selection is controlled off the A2UI data model (the single source of truth) and reconstructed from the full row set, selecting rows on page 1 then paging to page 2 keeps the page-1 rows selected, and navigating or clearing the filter never silently drops already-selected rows from the written selection.",
-      "specAlignment": "Table is a Cloudscape extension (no basic-catalog equivalent). With selectionValueField set, selection write-back mirrors A2UI ChoicePicker (multipleSelection): multi writes an array of stable id strings, exactly like ChoicePicker.value. Single-select writes a SCALAR \u2014 an intentional divergence from ChoicePicker's 1-element array, chosen to match Cloudscape Select ergonomics. Without selectionValueField, full row objects are written (lossless, matches Cloudscape selectedItems). Row data lives in /data/*; only the selection goes to /form/*."
+      "specAlignment": "Table is a Cloudscape extension (no basic-catalog equivalent). With selectionValueField set, selection write-back mirrors A2UI ChoicePicker (multipleSelection): multi writes an array of stable id strings, exactly like ChoicePicker.value. Single-select writes a SCALAR \u2014 an intentional divergence from ChoicePicker's 1-element array, chosen to match Cloudscape Select ergonomics. Without selectionValueField, full row objects are written (lossless, matches Cloudscape selectedItems). Row data lives in /data/*; only the selection and the values of editable columns go to /form/*."
     },
     "Tabs": {
       "description": "Organizes content into labeled tabs",
@@ -2026,7 +2115,7 @@
   },
   "platformActions": {
     "atx:submit": {
-      "description": "Triggers form validation and submission. The renderer sets /__showValidation to true, evaluates all FormField checks, and if valid, collects /form/* data. The agent receives the form data through the active transport: an inline chat form-submission message or A2A message/send.",
+      "description": "Triggers form validation and submission. The renderer sets /__showValidation to true, evaluates all FormField checks and required Table editors (in a MultiStepForm with a bound activeStep, only those of the visible step), and if valid, collects /form/* data. The agent receives the form data through the active transport: an inline chat form-submission message or A2A message/send.",
       "dispatchedBy": [
         "SubmitButton",
         "SupportPromptGroup",
