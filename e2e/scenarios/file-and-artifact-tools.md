@@ -10,7 +10,7 @@ Transform job. Every prompt below is typed verbatim by the simulated builder. Pl
 {
   "id": "file-and-artifact-tools",
   "title": "An agent writes a file, uploads it and downloads it again with one call each",
-  "pr": 999999,
+  "pr": 164,
   "agent": "filetool-",
   "chat_label": "File Tools Demo",
   "workspace": "toolkit-pr-e2e",
