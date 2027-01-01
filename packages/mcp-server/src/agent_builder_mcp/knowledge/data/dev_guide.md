@@ -3046,6 +3046,24 @@ If you construct your own orchestrator, you can pass `ArtifactDeliveryHookProvid
 | Link text | The artifact label, or else the file name, with Markdown characters escaped. The link URL contains only the `artifactId`. |
 | Streamed turns | On a `message/stream` turn, the link is added to the copy of the reply that is stored in the chat, not to the live stream. The user sees it after a reload. |
 
+#### Read-Only Shell Tool (Experimental)
+
+A flag of the async agent factory lets the model look into files with `execute_shell`: read-only programs such as `grep`, `find`, `head`, `sort`, `tar -tf` and `unzip -p`, joined by pipes. They run in the agent container. The flag is off by default and experimental: the API may change.
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_orchestrator_with_subagent
+
+agent = create_default_async_orchestrator_with_subagent(system_prompt="...", enable_shell=True)
+```
+
+The tool reaches one folder of the container, `/tmp/agent_files`. Save the files that the model works on there, for example with `output_dir="/tmp/agent_files"` in `download_artifact`. Each file in it can reach the model, so never put credentials or the agent's `storage_dir` in it. All agents in the container share the folder, also the agents of different users of a job. To use another folder, or to give the tool to a subagent, pass `create_shell_tool(work_dir)` in `custom_tools` instead of the flag.
+
+- It is not a shell: the tool starts each program itself. `;`, `&&`, `$NAME`, `$(...)`, `>`, `<` and unquoted `*`, `?` and `[` are errors. The only redirections are `2>&1` and `2>/dev/null`.
+- It cannot write a file, start a program that is not on its list, or open a path or link that leaves the folder. That is why `awk`, `python`, `xargs`, `sed -i`, `find -exec` and `tar -xf` are refused.
+- The programs get only `PATH`, `LANG` and `TMPDIR`, so no credentials of the agent. The output is redacted like that of `python_repl`.
+- It offers only the programs that the image has. Small base images often lack `find`, `tar` or `unzip`: install them in the Dockerfile.
+- A command may take 30 seconds (the model can ask for up to 120). Then all its processes are killed. Each output is cut at 20 KB.
+
 #### Available Tools & Integrations
 
 Your agent automatically has access to AWS Transform tools via MCP integration (AWS Transform MCP).
