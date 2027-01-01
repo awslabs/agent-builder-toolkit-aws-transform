@@ -276,7 +276,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
-    "docstring": "List agent instances, optionally filtered by requester agent instance ID.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    dict: Response containing agentInstanceSummaries and other metadata.\n\nRaises:\n    Exception: If there's an error listing agent instances.",
+    "docstring": "List all agent instances, optionally filtered by requester agent instance ID.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    dict: The last response, with the agentInstanceSummaries of all pages. It has a\n        nextToken only when a page token repeats or a later page fails: the list then ends\n        there, with a warning in the log.\n\nRaises:\n    Exception: If there's an error listing the first page.",
     "signature": "list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict"
   },
   {

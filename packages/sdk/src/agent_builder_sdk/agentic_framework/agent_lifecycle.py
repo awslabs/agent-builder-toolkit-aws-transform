@@ -79,16 +79,18 @@ class AgentInstanceManager(AgenticApiHelper):
         super().__init__(**kwargs)
 
     def list_agent_instances(self, requester_agent_instance_id: Optional[str] = None) -> dict:
-        """List agent instances, optionally filtered by requester agent instance ID.
+        """List all agent instances, optionally filtered by requester agent instance ID.
 
         Args:
             requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.
 
         Returns:
-            dict: Response containing agentInstanceSummaries and other metadata.
+            dict: The last response, with the agentInstanceSummaries of all pages. It has a
+                nextToken only when a page token repeats or a later page fails: the list then ends
+                there, with a warning in the log.
 
         Raises:
-            Exception: If there's an error listing agent instances.
+            Exception: If there's an error listing the first page.
         """
         try:
             request_data = {}
@@ -99,7 +101,24 @@ class AgentInstanceManager(AgenticApiHelper):
                 }
 
             request = self._inject_request_context(request_data)
-            return self.client.list_agent_instances(**request)
+            summaries: List[dict] = []
+            tokens = set()
+            response = self.client.list_agent_instances(**request)
+            while True:
+                summaries.extend(response.get("agentInstanceSummaries", []))
+                token = response.get("nextToken")
+                if not token:
+                    break
+                if token in tokens:
+                    logger.warning("Stopped listing agent instances early: repeated page token")
+                    break
+                tokens.add(token)
+                try:
+                    response = self.client.list_agent_instances(**request, nextToken=token)
+                except Exception as e:
+                    logger.warning(f"Stopped listing agent instances early: {e}")
+                    break
+            return {**response, "agentInstanceSummaries": summaries}
 
         except Exception:
             logger.error("Problem listing agent instances")
