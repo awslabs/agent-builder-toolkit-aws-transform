@@ -60,6 +60,27 @@ are states a subagent sets on itself (step 4 below).
   your status is terminal the platform rejects your later messages, so a reply written after it
   may never arrive. Your caller polls exactly the same way.
 
+## Plan steps: dispatch instead, when you have the tools
+
+If you have `dispatch_subagent`, use it for a step of the job plan in place of parts 2 to 4. It
+invokes the subagent, sends the brief, and keeps track of the step for you.
+
+1. `dispatch_subagent(plan_step_id, agent_id, brief, artifact_ids)`. Put all that the subagent
+   needs in the brief, and name input files by artifact id. Set the step to `IN_PROGRESS`.
+2. Go on with other work or end your turn. Do not poll, and do not call `invoke_agent` for the
+   same step: that starts a second worker, which nothing tracks.
+3. When the subagent ends, a turn starts with its report. Check the report against the brief,
+   write one worklog for the step, and set the step to `SUCCEEDED` or `FAILED`. Nobody reads a
+   reply in that turn. To have the work done again, dispatch the step again, unless 3 subagents
+   have had it: then set the step to `FAILED`.
+4. If a turn says that the platform lost contact with the subagent, read its status with
+   `get_agent_instance`. Still `UNRESPONSIVE`: call `stop_subagent`, then dispatch the step again
+   or set it to `FAILED`. Otherwise do nothing: its end starts a turn.
+
+`steer_subagent(plan_step_id, message)` adds an instruction while it works.
+`stop_subagent(plan_step_id)` ends it, no turn follows, and the step's status stays as it was:
+update the step yourself. A subagent that someone else stopped starts no turn either.
+
 ## Division of labor
 
 You (the orchestrator) own the platform surface: the job plan, HITL tasks with the user,

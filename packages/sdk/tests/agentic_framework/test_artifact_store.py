@@ -11,7 +11,7 @@ from unittest import mock
 
 import botocore.session
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.model import ServiceModel
 from botocore.validate import validate_parameters
 
@@ -602,3 +602,52 @@ def test_artifact_file_name_refuses_an_unusable_id() -> None:
 
     with pytest.raises(ValueError, match="no usable file name"):
         artifact_file_name(metadata)
+
+
+class TestCheckArtifacts:
+    """One line for each ID that is not a finished artifact of the job."""
+
+    @staticmethod
+    def _client_error(code: str) -> ClientError:
+        return ClientError({"Error": {"Code": code, "Message": "text"}}, "GetArtifactMetadata")
+
+    @pytest.mark.parametrize("bucket", ["privateBucket", "publicBucket"])
+    def test_finished_artifacts_give_no_line(self, artifact_store, bucket):
+        present = {"privateBucket": False, "publicBucket": False, bucket: True}
+        artifact_store.client.get_artifact_metadata.return_value = {"isS3ObjectPresent": present}
+
+        assert artifact_store.check_artifacts(["a", "b"]) == []
+
+        calls = artifact_store.client.get_artifact_metadata.call_args_list
+        assert [call.kwargs["artifactId"] for call in calls] == ["a", "b"]
+        assert calls[0].kwargs["requestContext"]["jobMetadata"]["jobId"] == "test-job"
+
+    def test_each_bad_id_gives_one_line_in_order(self, artifact_store):
+        answers = {
+            "good": {"isS3ObjectPresent": {"privateBucket": True}},
+            "started": {"isS3ObjectPresent": {"privateBucket": False, "publicBucket": False}},
+            "no-bucket": {"isS3ObjectPresent": {}},
+            "unknown": self._client_error("ResourceNotFoundException"),
+            "not an id": self._client_error("ValidationException"),
+            "slow": self._client_error("ThrottlingException"),
+            "customer": self._client_error("CustomerConfigurationException"),
+            "offline": EndpointConnectionError(endpoint_url="https://example.invalid"),
+        }
+
+        def answer(artifactId, requestContext):  # noqa: N803
+            if isinstance(answers[artifactId], Exception):
+                raise answers[artifactId]
+            return answers[artifactId]
+
+        artifact_store.client.get_artifact_metadata.side_effect = answer
+
+        assert artifact_store.check_artifacts(answers) == [
+            "started: its upload is not finished",
+            "no-bucket: its upload is not finished",
+            "unknown: not an artifact of this job (ResourceNotFoundException)",
+            "not an id: not an artifact of this job (ValidationException)",
+            "slow: could not be checked (ThrottlingException)",
+            "customer: could not be checked (text)",
+            "offline: could not be checked (Could not connect to the endpoint URL: "
+            '"https://example.invalid")',
+        ]

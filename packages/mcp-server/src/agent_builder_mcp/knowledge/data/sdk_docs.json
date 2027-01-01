@@ -253,7 +253,7 @@
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
     "docstring": "Manages agent instance lifecycle operations.",
     "signature": "AgentInstanceManager(**kwargs)",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  invoke_agent(agent_id: str) -> str\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
   },
   {
     "name": "AgentInstanceManager.get_status",
@@ -262,6 +262,14 @@
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
     "docstring": "Get the status of any agent instance by its ID.\n\nArgs:\n    agent_instance_id: The unique identifier of the agent instance.\n\nReturns:\n    dict: The agent instance status response from the API.\n\nRaises:\n    Exception: If there's an error retrieving the agent instance status.",
     "signature": "get_status(agent_instance_id: str) -> dict"
+  },
+  {
+    "name": "AgentInstanceManager.invoke_agent",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
+    "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
+    "docstring": "Start a new instance of a registered agent.\n\nArgs:\n    agent_id: The ID of the registered agent. Its latest active version is used.\n\nReturns:\n    str: The ID of the new agent instance.\n\nRaises:\n    Exception: If there's an error invoking the agent.",
+    "signature": "invoke_agent(agent_id: str) -> str"
   },
   {
     "name": "AgentInstanceManager.is_invoked",
@@ -579,7 +587,15 @@
     "module": "agent_builder_sdk.agentic_framework.artifact_store",
     "docstring": "Manages artifact storage operations.",
     "signature": "ArtifactStore()",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_artifacts(agent_instance_id: str, category: CategoryType | None = None, next_token: str | None = None, max_results: int | None = None) -> abt.ListArtifactsResponseTypeDef\n  upload_artifact(content: bytes, digest: str, artifact_id: str | None = None, category_type: CategoryTypeType | None = None, file_type: FileTypeType | None = None, plan_step_id: str | None = None, label: str | None = None, *, source_file_path: str | None = None, file_name: str | None = None, description: str | None = None, visibility: VisibilityType = 'INTERNAL', schema_type: str | None = None) -> str\n  get_artifact_metadata(artifact_id: str) -> abt.GetArtifactMetadataResponseTypeDef\n  download_artifact(artifact_id: str, destination_file_path: str, *, visibility: VisibilityType | None = None) -> None"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_artifacts(agent_instance_id: str, category: CategoryType | None = None, next_token: str | None = None, max_results: int | None = None) -> abt.ListArtifactsResponseTypeDef\n  upload_artifact(content: bytes, digest: str, artifact_id: str | None = None, category_type: CategoryTypeType | None = None, file_type: FileTypeType | None = None, plan_step_id: str | None = None, label: str | None = None, *, source_file_path: str | None = None, file_name: str | None = None, description: str | None = None, visibility: VisibilityType = 'INTERNAL', schema_type: str | None = None) -> str\n  get_artifact_metadata(artifact_id: str) -> abt.GetArtifactMetadataResponseTypeDef\n  check_artifacts(artifact_ids: Iterable[str]) -> list[str]\n  download_artifact(artifact_id: str, destination_file_path: str, *, visibility: VisibilityType | None = None) -> None"
+  },
+  {
+    "name": "ArtifactStore.check_artifacts",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/artifact_store.py",
+    "module": "agent_builder_sdk.agentic_framework.artifact_store",
+    "docstring": "Return one line for each ID that is not a finished artifact of this job.\n\nThe list is empty when all are. The service looks an ID up in this job only, so an\nartifact of another job is not found. A lookup that fails for another reason (a\nthrottled or denied call) also gives a line, which says so.",
+    "signature": "check_artifacts(artifact_ids: Iterable[str]) -> list[str]"
   },
   {
     "name": "ArtifactStore.download_artifact",
@@ -4631,6 +4647,55 @@
     "docstring": "Set up and configure the subagent.\n\nArgs:\n    args: Parsed command line arguments\n\nReturns:\n    Configured subagent",
     "signature": "setup_agent(args, mcp_args: Dict[str, str])",
     "description": "Parameters:\n  args (required)\n  mcp_args: Dict[str, str] (required)"
+  },
+  {
+    "name": "SubagentDispatcher",
+    "kind": "class",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Gives plan steps to registered subagents, and runs one turn that closes the step when its\nsubagent ends.\n\nPass ``tools`` to the orchestrator, register the dispatcher for\n``NotificationType.AGENT_STATUS_CHANGE``, and await ``resume()`` in the agent factory::\n\n    dispatcher = SubagentDispatcher(storage_dir=\"/app/storage/agent\")\n\n    async def agent_factory(mcp_client, storage_dir, **kwargs):\n        await dispatcher.resume()\n        return create_default_async_orchestrator(\n            mcp_client=mcp_client, storage_dir=storage_dir, custom_tools=dispatcher.tools\n        )\n\n    server = AgentRuntimeServer(\n        agent_factory=agent_factory,\n        storage_dir=\"/app/storage\",\n        checkpoint_strategy=CheckpointStrategy.CONVERSATION,\n        notification_processors={NotificationType.AGENT_STATUS_CHANGE: dispatcher},\n    )\n\nEach plan step has one record, a file under ``storage_dir``. Use a folder inside the server's\n``storage_dir``, so that the checkpoint holds the records and a restarted agent finds them.\n\nThe server has one processor for a notification type, so the dispatcher takes the place of any\nother processor of agent status changes. It ignores subagents that it did not dispatch.",
+    "signature": "SubagentDispatcher(storage_dir: str)",
+    "description": "Parameters:\n  storage_dir: str (required) - Folder for the records, inside the ``storage_dir`` of the server.\n\nMethods:\n  async dispatch_subagent(plan_step_id: str, agent_id: str, brief: str, artifact_ids: Optional[List[str]] = None) -> str\n  async steer_subagent(plan_step_id: str, message: str) -> str\n  async stop_subagent(plan_step_id: str) -> str\n  async process(notification: Notification) -> Dict[str, str]\n  async resume() -> None"
+  },
+  {
+    "name": "SubagentDispatcher.dispatch_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Give one step of the job plan to a registered subagent, which works on it by itself.\n\nReturns when the subagent runs and has replied to the brief, or after about 30 seconds of\nwork. Do not wait or poll for the result: when the subagent ends, you get a turn with its\nreport, and you close the step in that turn. Set the step to IN_PROGRESS, then go on with\nother work or end your turn.\n\nA step has one running subagent at a time. The step ID is the handle for steer_subagent\nand stop_subagent.\n\nArgs:\n    plan_step_id: The ID of the plan step, not its label or name.\n    agent_id: The ID of the registered agent to invoke.\n    brief: All that the subagent must know: the goal, the limits and what to hand back.\n        It sees neither your conversation nor your files.\n    artifact_ids: Artifacts of this job that the subagent needs as input. Each one is\n        checked first. If one of them cannot be used, nothing is dispatched.",
+    "signature": "async dispatch_subagent(plan_step_id: str, agent_id: str, brief: str, artifact_ids: Optional[List[str]] = None) -> str"
+  },
+  {
+    "name": "SubagentDispatcher.process",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Process a status change of an agent instance. The server calls it.",
+    "signature": "async process(notification: Notification) -> Dict[str, str]"
+  },
+  {
+    "name": "SubagentDispatcher.resume",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Pick up what a restart cut. Await it in the agent factory: the server calls the factory\nafter it has restored the checkpoint.\n\nA subagent that ended meanwhile gets its write-up turn. A dispatch that was cut before the\nsubagent had its brief ends as FAILED. A write-up turn that was cut or that failed runs\nagain. It can be called more than once. An error is logged, so the agent still starts.",
+    "signature": "async resume() -> None"
+  },
+  {
+    "name": "SubagentDispatcher.steer_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Send one more instruction to the subagent that works on a plan step.\n\nThe subagent reads it after its current turn. To change the goal, stop the subagent and\ndispatch the step again.\n\nArgs:\n    plan_step_id: The ID of the plan step that you dispatched.\n    message: The instruction. The subagent knows its brief, but not your conversation.",
+    "signature": "async steer_subagent(plan_step_id: str, message: str) -> str"
+  },
+  {
+    "name": "SubagentDispatcher.stop_subagent",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/dispatcher.py",
+    "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
+    "docstring": "Stop the subagent that works on a plan step. You get no turn for it afterwards.\n\nArgs:\n    plan_step_id: The ID of the plan step that you dispatched.",
+    "signature": "async stop_subagent(plan_step_id: str) -> str"
   },
   {
     "name": "get_subagent",
