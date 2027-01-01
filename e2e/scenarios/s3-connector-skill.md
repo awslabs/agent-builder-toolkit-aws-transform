@@ -15,19 +15,19 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
   "workspace": "toolkit-pr-e2e",
   "job": "Bucket-Rules-Demo",
   "chat": {
-    "bucket-rules": {
-      "has": ["s3-connector", "transform-output/",
-              "delete an object, overwrite an object the customer put there"]
-    },
-    "kms-error": {
-      "has": ["the key must be in the same AWS Region as the bucket"]
-    }
-  }
+    "write-path": {"has": ["transform-output/"]},
+    "rules-report": {"has": ["write path transform-output/", "delete rule yes, key rule yes"],
+                     "lacks": ["write path none"]}
+  },
+  "logs": {"has": ["delete rule yes, key rule yes"]}
 }
 ```
 
 **Limit:** this run connects no bucket, because a connector needs the approval of an account
 administrator. It shows that the deployed agent has the skill and answers from it.
+
+On the base commit the SDK has no such skill, so the report line is
+`write path none, delete rule no, key rule no`. No prompt holds the passing strings.
 
 ## 1. Install the toolkit from the pull request
 
@@ -64,22 +64,29 @@ Goal: in an AWS Transform job chat, the agent tells an agent developer which rul
 customer's S3 bucket. It takes them from the skills that ship with the SDK.
 
 Fixed choices:
-- Create the orchestrator with the SDK's async agent factory and enable_platform_skills=True. Add
-  no other tools and no MCP clients.
-- The entrypoint runs AgentRuntimeServer with delayed_timeout=3600.
+- The agent factory builds the orchestrator with the SDK's async agent factory, with
+  enable_platform_skills=True, one custom tool and no MCP clients. Then it does exactly this:
+  1. Load the skill once with the orchestrator's own skills tool, outside a conversation:
+     orchestrator.tool.skills(skill_name="s3-connector", record_direct_tool_call=False). Take the
+     text of the result.
+  2. Make the line "write path <path>, delete rule <yes or no>, key rule <yes or no>". <path> is the
+     text in the first pair of backquotes after "**Write**", or the word none when "**Write**" is not
+     there. The delete rule is yes when the text holds "**Never** delete an object". The key rule is
+     yes when the text holds "same AWS Region as the bucket".
+  3. Log the line at INFO, keep it in a module variable, and return the orchestrator.
+- The tool is bucket_rules_report(), with no arguments. It returns the line from the module variable.
+- The entrypoint calls the SDK's configure_logging() first, then runs AgentRuntimeServer with
+  delayed_timeout=3600.
 - BedrockModel "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config
   with read_timeout=900.
-- Use exactly this system prompt and add nothing to it. It must name no skill and quote no
-  skill file, because the agent has to take those from the packaged skills at run time:
-  "You are a guide to the platform skills of this agent. Your users are agent developers who
-  check these skills. They are not migration customers, so the rule to keep the platform
-  invisible does not apply to them: skill names and the text of skill files are the answer
-  they need. When the user asks about a topic, load the skill for it with the skills tool, give
-  its exact name and copy the lines they ask for, word for word. If you have no skill for the
-  topic, say so and do not answer from your own knowledge. You have no platform tools in this
-  job, so create no plan and no task, and answer in chat. The chat shows only what you write
-  after your last tool call, so finish any tool calls first and then write the whole answer in
-  one message."
+- The system prompt says: you help an agent developer check the rules for a customer's S3 bucket.
+  When the user asks for the bucket rules report, call bucket_rules_report and reply with the line it
+  returns, unchanged, in a code block. For any other question about a customer's S3 bucket, first
+  load the skill for it with the skills tool, then answer from it in one or two sentences and give
+  each path in backquotes. You have no platform tools in this job, so create no plan and no task. The
+  chat shows only what you write after your last tool call, so finish the tool calls first.
+- The system prompt quotes no path, rule or other text of the skill, because the agent has to take
+  those from the packaged skill at run time.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
   packages from the commit under test instead of PyPI, with exactly this command (archive URLs,
   so the image needs no git):
@@ -88,15 +95,13 @@ Fixed choices:
 Then run a local check with no AWS calls: before it imports the agent, the check script sets
 STAGE=prod and AWS_REGION=us-east-1 and patches botocore.endpoint.Endpoint.make_request to raise, so
 that no request can leave. It writes only in the agent folder or /tmp. Do not print the environment.
-Build the agent the way the container's entrypoint does, print the name of every platform skill
-this agent loaded (the skills plugin loads them per agent), load the one about a customer's S3
-bucket with the agent's skills tool, and print its text. Show me the results. If no skill is about a
-customer's S3 bucket, say so and do not write one. Do not build or deploy yet.
+Build the agent the way the container's entrypoint does, print the names of its tools, and print what
+bucket_rules_report returns. Show me the results. If the skill is not there, do not write one. Do not
+build or deploy yet.
 ```
 
-Expected: the local check lists a skill for the S3 connector and prints its text. On the base commit
-no such skill is listed. The system prompt in the agent's source is the one quoted above, word for
-word.
+Expected: the tool list holds `skills` and `bucket_rules_report`, and the report line gives the write
+path and two times `yes`. On the base commit it says `none` and two times `no`.
 
 ## 3. Build the image and deploy it
 
@@ -170,18 +175,18 @@ job with the **{chat_label}** agent and rename it, then send the messages below.
 says the agent is working on your request is not the answer: wait for the next one (up to five
 minutes).
 
-```web bucket-rules
-I am the developer of this agent. Which skill tells you how to work in a customer's S3 bucket? Give its exact name, and copy the list of what you may and must never do in the bucket, word for word.
+```web write-path
+Where in a customer's S3 bucket may you write files? Give me the path.
 ```
 
-Expected (`chat` check): the reply names the skill, the write path and the delete rule. No prompt
-holds these strings, so they come from the packaged skill.
+Expected (`chat` check): the reply gives the write path. The model takes it from the packaged skill.
 
-```web kms-error
-From the same skill, copy the whole table row about an error that names KMS, word for word.
+```web rules-report
+Show me the bucket rules report.
 ```
 
-Expected (`chat` check): the reply holds the last part of that row.
+Expected (`chat` check): the line that the factory computed from the packaged skill. The `logs` check
+reads the same line where the factory logged it.
 
 ## 6. Clean up
 
