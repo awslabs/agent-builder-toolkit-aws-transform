@@ -30,8 +30,8 @@ On the base commit the server builds the agent without the locale, so the line i
 reads the line that the factory itself logs, so a reply that guesses does not pass.
 
 **Limit:** the entrypoint sets the locale of the server's context to `ja-JP` itself, because the
-simulated builder's browser is in English. The run does not show which locale the web app sends.
-The log line `platform locale` records that value for the reader; no check uses it.
+simulated builder's browser is in English. The SDK's log line `Locale configured` shows the locale
+that the web app sent, when it sent one; no check uses it.
 
 ## 1. Install the toolkit from the pull request
 
@@ -83,9 +83,8 @@ Fixed choices:
   the line it returns, unchanged and not translated. Never make up a result; if the tool fails,
   show its error.
 - The server is a subclass of AgentRuntimeServer that overrides only
-  async def initialize_agent(self, auth_token=None): it logs at INFO "platform locale: " and
-  self.context.locale, sets self.context.locale to "ja-JP", and then awaits the original method. It
-  copies no SDK code and passes no locale to the factory itself.
+  async def initialize_agent(self, auth_token=None): it sets self.context.locale to "ja-JP", and then
+  awaits the original method. It copies no SDK code and passes no locale to the factory itself.
 - The entrypoint calls the SDK's configure_logging() first, then runs that server with
   delayed_timeout=3600.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
