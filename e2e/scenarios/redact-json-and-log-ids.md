@@ -10,7 +10,7 @@ typed verbatim by the simulated builder. Placeholders in `{braces}` are filled b
 {
   "id": "redact-json-and-log-ids",
   "title": "Redacted JSON keeps its names, and the SDK's log shows no user ID",
-  "pr": 999999,
+  "pr": 166,
   "agent": "redjson-",
   "chat_label": "Redact JSON Demo",
   "workspace": "toolkit-pr-e2e",
