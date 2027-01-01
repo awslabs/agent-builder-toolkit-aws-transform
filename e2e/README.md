@@ -45,7 +45,9 @@ earliest 10 minutes after you ask for it, and later while other runs use all bui
 
 ## Write a scenario
 
-Copy `scenarios/a2ui-surfaces.md`. A scenario is plain Markdown that a person can follow too:
+Copy `scenarios/a2ui-surfaces.md`, but take the deploy and register steps from
+`scenarios/deploy-tool-registration.md` (see "Known workarounds" below). A scenario is plain
+Markdown that a person can follow too:
 
 - One ```` ```json scenario ```` block: `id`, `title`, `pr`, `agent` (a lowercase prefix of at
   most 40 characters ending in `-`; the runner appends the account ID), `chat_label`, `workspace`,
@@ -73,7 +75,8 @@ account IDs in a scenario. `tests/test_e2e_scenarios.py` checks the format in CI
 
 ## Known workarounds in the scenarios
 
-- Registration goes through `_register_with_atx` with a wrapper that sets
-  `agentCard.capabilities.allowChatWhenJobTerminated`, because the toolkit's registry path doesn't
-  send it and the registry now requires it. Once the toolkit sends it, register through the MCP
-  tool and drop the wrapper.
+- Most scenarios register through `_register_with_atx` with a wrapper that sets
+  `agentCard.capabilities.allowChatWhenJobTerminated`. The registry requires that flag, and the
+  toolkit did not send it when they were written. It does now, so a new scenario needs no wrapper:
+  `scenarios/deploy-tool-registration.md` calls `_register_with_atx` as it is. The wrapper sets the
+  same value and does no harm where it is left.

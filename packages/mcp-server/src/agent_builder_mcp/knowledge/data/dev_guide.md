@@ -1292,6 +1292,7 @@ Now create your agent version configuration. Example JSON `publish-agent-version
         "legacyTaskLink": false,
         "webAppV2": true,
         "legacyRestartable": false,
+        "allowChatWhenJobTerminated": false,
         "extensions": [
           {
             "name": "Agent Provider",
@@ -1377,6 +1378,7 @@ When you publish an agent version with `PublishAgentVersion`, AWS Transform vali
     "legacyTaskLink": true,
     "webAppV2": true,
     "legacyRestartable": true,
+    "allowChatWhenJobTerminated": false,
     "extensions": [ /* ... */ ]
   }
 }
@@ -1388,7 +1390,7 @@ When you publish an agent version with `PublishAgentVersion`, AWS Transform vali
 | `name` | Yes | Non-blank. Human-readable name. |
 | `description` | Yes | Non-blank. |
 | `version` | Yes | Semantic versioning — `major.minor.patch` (e.g. `1.2.0`), optionally with a `-dev-<id>` suffix (e.g. `1.2.0-dev-abc123`). Other pre-release labels (`-beta`, `-rc1`) are **not** allowed. |
-| `capabilities` | Yes | Must contain all six boolean flags shown above (each a real `true`/`false`) plus a non-empty `extensions` list. Additional capability fields are accepted and preserved. |
+| `capabilities` | Yes | Must contain all seven boolean flags shown above (each a real `true`/`false`) plus a non-empty `extensions` list. Additional capability fields are accepted and preserved. |
 | `url` | No | String. |
 | `defaultInputModes` / `defaultOutputModes` | No | Optional. List of strings (e.g. `["text"]`). Omit entirely if not needed. |
 | `skills` | No | List. Validated only if present and non-empty. See [Skills](#agent-card-skills). |
@@ -1406,6 +1408,7 @@ Any additional top-level fields you include are accepted and preserved.
 | `webAppV2` | `true` | Legacy flag. All new agents should set this to `true`. |
 | `legacyRestartable` | `true` | Legacy flag. All new agents should set this to `true`. |
 | `restartable` | `false` | Set to `true` only if your agent allows jobs to be restarted. |
+| `allowChatWhenJobTerminated` | `false` | Set to `true` only if users can chat with your agent after its job has ended. |
 
 > **Note:** The flags `a2aSupported`, `legacyDashboard`, `legacyTaskLink`, `webAppV2`, and `legacyRestartable` are legacy flags that should be set to `true` for all new agents unless you have a specific requirement. Consult with the AWS Transform team before changing these defaults.
 
@@ -1607,6 +1610,7 @@ A skill that declares a source uses `extensions.source`:
     "legacyTaskLink": true,
     "webAppV2": true,
     "legacyRestartable": true,
+    "allowChatWhenJobTerminated": false,
     "extensions": [
       {
         "name": "Agent Provider",
@@ -1651,6 +1655,7 @@ A skill that declares a source uses `extensions.source`:
     "legacyTaskLink": true,
     "webAppV2": true,
     "legacyRestartable": true,
+    "allowChatWhenJobTerminated": false,
     "extensions": [
       {
         "name": "Agent Provider",
@@ -1708,6 +1713,7 @@ A skill that declares a source uses `extensions.source`:
     "legacyTaskLink": true,
     "webAppV2": true,
     "legacyRestartable": true,
+    "allowChatWhenJobTerminated": false,
     "extensions": [
       {
         "name": "Agent Provider",
@@ -1884,6 +1890,7 @@ Expected response
                 "legacyTaskLink": false,
                 "webAppV2": true,
                 "legacyRestartable": false,
+                "allowChatWhenJobTerminated": false,
                 "extensions": [
                     {
                         "name": "Agent Provider",

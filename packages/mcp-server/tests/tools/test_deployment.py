@@ -3,6 +3,7 @@
 """Unit tests for deployment tools."""
 
 import json
+import re
 from importlib.resources import files
 from unittest.mock import MagicMock, patch
 
@@ -849,6 +850,34 @@ class TestRegisterWithAtx:
         # All three required extensions present
         ext_names = [e["name"] for e in card["capabilities"]["extensions"]]
         assert ext_names == ["Agent Provider", "Agent Dependencies", "Agent Connectors"]
+
+        # The registry refuses a card that lacks one of these seven flags.
+        flags = {k: v for k, v in card["capabilities"].items() if k != "extensions"}
+        assert flags == {
+            "restartable": True,
+            "a2aSupported": True,
+            "legacyDashboard": False,
+            "legacyTaskLink": False,
+            "webAppV2": True,
+            "legacyRestartable": False,
+            "allowChatWhenJobTerminated": False,
+        }
+
+    def test_dev_guide_agent_cards_have_required_flags(self):
+        """Every sample agent card in the developer guide has the seven flags the registry requires."""
+        guide = (KNOWLEDGE_DATA / "dev_guide.md").read_text(encoding="utf-8")
+        cards = re.findall(r'"capabilities"\s*:\s*\{(.*?)"extensions"', guide, re.S)
+        assert len(cards) == len(re.findall(r'"capabilities"\s*:', guide)) > 0
+        for card in cards:
+            assert sorted(re.findall(r'"(\w+)"\s*:\s*(?:true|false)\b', card)) == [
+                "a2aSupported",
+                "allowChatWhenJobTerminated",
+                "legacyDashboard",
+                "legacyRestartable",
+                "legacyTaskLink",
+                "restartable",
+                "webAppV2",
+            ]
 
     def test_blank_owner_contact_info_rejected(self):
         """A blank owner_contact_info is rejected before any registry call is made."""
