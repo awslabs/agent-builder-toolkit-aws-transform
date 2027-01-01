@@ -85,6 +85,7 @@ class EvalCase:
             workspace. Resolved relative to the scenario JSON file.
         mocks: CLI and MCP mock definitions. When provided, the eval runner
             intercepts matching calls and returns canned responses.
+        complexity: Difficulty bucket for aggregation ("simple", "medium" or "complex").
     """
 
     id: str
@@ -101,6 +102,7 @@ class EvalCase:
     workspace_setup: str | None = None
     workspace_dir: str | None = None
     mocks: dict[str, Any] | None = None
+    complexity: str = "medium"
 
 
 def _build_scenario_prompt(scenario: EvalCase) -> str:
@@ -968,6 +970,7 @@ class EvalOrchestrator:
             "name": scenario.name,
             "prompt": scenario.prompt,
             "description": scenario.description,
+            "complexity": scenario.complexity,
             "tags": scenario.tags,
             "max_turns": scenario.max_turns,
             "timeout_seconds": scenario.timeout_seconds,

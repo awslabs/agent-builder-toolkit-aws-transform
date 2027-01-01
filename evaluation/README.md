@@ -199,6 +199,20 @@ python evaluation/src/run_eval.py list
 python evaluation/src/run_eval.py run --scenario onboarding-intermediate --report
 ```
 
+Each `run` writes its pass rates (overall, per metric, per complexity and per tag) to
+`eval-results/summary.json`, replacing the previous file. To gate on them, keep a copy
+of a good full run and compare against it:
+
+```bash
+cp eval-results/summary.json baseline.json
+agent-builder-eval run --baseline baseline.json
+```
+
+The run exits 1 if a scenario fails, if a pass rate drops by 0.05 or more against the
+baseline, or if the baseline cannot be read (checked before any scenario runs). A pass
+rate counts a scenario as passed when every metric passes, so a scenario that fails one
+assertion can fail the run and still count as passed there.
+
 `run_eval.py` builds the unified `eval_runner.EvalConfig`. Its `framework_config`
 points the ACP engine at the agent defined in `agent_under_test/` (AGENT.md +
 mcp.json → the real `agent-builder` MCP server) and the scenarios in
