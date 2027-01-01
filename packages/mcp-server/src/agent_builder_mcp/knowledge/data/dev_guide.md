@@ -2940,9 +2940,52 @@ server = AgentRuntimeServer(
 )
 ```
 
+#### Summarizing a Long Conversation
+
+Strands drops the oldest messages of a request that does not fit the model's context window, but the stored history keeps growing. From then on the model no longer knows how the conversation began, and every turn starts with a refused model call. With `summarize_history=True`, a parameter of the four `create_default_*` orchestrator factories, the agent summarizes the oldest half of the conversation and stores the summary in its place. It is off by default.
+
+```python
+agent = create_default_async_orchestrator(
+    mcp_client=mcp_client,
+    storage_dir=storage_dir,
+    system_prompt=SYSTEM_PROMPT,
+    summarize_history=True,
+)
+```
+
+```
+before   stored : m0 m1 m2 m3 m4 m5 m6 m7        80% of the context window
+after    stored : [summary of m0..m3] m4 m5 m6 m7
+```
+
+| Topic | Behavior |
+|---|---|
+| When | Before a model call that would use 80% of the context window. Also after a call that the model refused as too long; the call is then sent again. |
+| When not | When the oldest half is less than a fifth of the whole request. Then a large tool result, the notifications or the system prompt fills the window, and a summary would not help. Strands' token estimate decides; it does not count images and documents. |
+| What stays | The messages of the newest half, and each tool call with its result. Only the token usage stored with the kept replies is removed. System notifications are never summarized, because all users of the job share them. Nothing is summarized in a turn that a notification starts, or in a plain `invoke_async` call, which has no user. |
+| Window size | The `context_window_limit` of the Strands model. Strands knows it for many model IDs. For any other ID, for example an inference profile ARN, set it: `BedrockModel(model_id=..., context_window_limit=200_000)`. Without it there is no 80% check, and a summary is written only after the model refused a call. |
+| Cost | One more model call for each summary, with the summarized half as its input. The call uses the agent's `aux_model` if your Strands release has that setting and you set it, otherwise the agent's own model. Its tokens are in the log line `History summary written with ...`, not in the metrics of the turn. |
+| Time | The turn waits for the summary, at most half of the time that the turn has left. |
+| Privacy | The summary is stored where the history is: in the conversation repository, and so in checkpoints. The summarized messages are deleted there. The chat that the user sees does not change. The prompt asks the model to leave out passwords, keys and tokens, but nothing checks that. |
+| A failed or late summary | The turn goes on with the full history and a warning in the log. The next try is in the next turn, or when the model refuses a call. A call that is still refused is handled by Strands as before. |
+| Two turns of one user at the same time | Messages that the other turn stores in the meantime are kept. When both turns summarize, only the first summary is stored, and the next turn can summarize once more. A tool call that the other turn is still waiting on can be summarized if it is in the oldest half; its result is then stored without the call. |
+| Restore | A checkpoint from before the summary brings the full history back, and it is summarized again. |
+
+To use your own prompt, leave `summarize_history` off and add the hook yourself. Give it the repository that the agent uses:
+
+```python
+repository = FileMultiSourceConversationRepository(storage_dir=storage_dir)
+agent = create_default_async_orchestrator(
+    mcp_client=mcp_client, storage_dir=storage_dir, conversation_repository=repository
+)
+agent.hooks.add_hook(HistorySummaryHookProvider(repository, prompt=MY_SUMMARY_PROMPT))
+```
+
+`HistorySummaryHookProvider` is in `agent_builder_sdk.orchestrator_strands.hooks.history_summary_hook_provider`. With concurrent streaming, use the `conversation_repository` that the server passes to your factory instead of a new one.
+
 #### Storing a Reduced Conversation History
 
-The SDK does not summarize or trim history itself. If you give your orchestrator a Strands conversation manager that does, store its result: history is read from the conversation repository at the start of every turn, so a reduction that only changes `agent.messages` is gone on the next turn.
+`summarize_history=True` (see above) stores its own result. If you give your orchestrator a Strands conversation manager that reduces history in another way, store its result: history is read from the conversation repository at the start of every turn, so a reduction that only changes `agent.messages` is gone on the next turn.
 
 ```
 turn N     agent.messages : m0 m1 m2 m3 m4 m5       the manager folds m0..m3 into S
