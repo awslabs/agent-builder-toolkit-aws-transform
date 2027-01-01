@@ -78,5 +78,5 @@ account IDs in a scenario. `tests/test_e2e_scenarios.py` checks the format in CI
 - Most scenarios register through `_register_with_atx` with a wrapper that sets
   `agentCard.capabilities.allowChatWhenJobTerminated`. The registry requires that flag, and the
   toolkit did not send it when they were written. It does now, so a new scenario needs no wrapper:
-  `scenarios/deploy-tool-registration.md` registers through the MCP tool
-  `deploy_agent_full_pipeline`. The wrapper sets the same value and does no harm where it is left.
+  `scenarios/deploy-tool-registration.md` calls `_register_with_atx` as it is. The wrapper sets the
+  same value and does no harm where it is left.

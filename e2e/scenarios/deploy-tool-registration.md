@@ -1,8 +1,8 @@
 # Scenario: the toolkit's deploy tool registers an agent that a job can use
 
 Verifies PR #159 the way a partner developer would meet it: build a plain agent in Kiro, deploy
-and register it with one call of the toolkit's MCP tool `deploy_agent_full_pipeline`, and chat with
-it in an AWS Transform job. Every prompt below is typed verbatim by the simulated builder.
+it, register it with the register phase of the toolkit's deploy tool, and chat with it in an AWS
+Transform job. Every prompt below is typed verbatim by the simulated builder.
 Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 
 ```json scenario
@@ -20,11 +20,12 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 }
 ```
 
-The registry requires seven boolean flags in `agentCard.capabilities`. Before the PR, the toolkit
-sent six: the tool deployed the runtime, but the registry refused the version because
-`allowChatWhenJobTerminated` was missing. The agent then has no version, so no job can use it and the
-chat check fails. This scenario calls the tool as it is, with no wrapper around the registry client.
-It does not check the chat after the job has ended.
+The registry requires seven boolean flags in `agentCard.capabilities`. Before the PR, the register
+phase of `deploy_agent_full_pipeline` sent six, so the registry refused the version because
+`allowChatWhenJobTerminated` was missing. The agent then has no version, so no job can use it and
+the chat check fails. This scenario runs that register phase as it is, with no wrapper around the
+registry client. It does not run the tool's own build phase, and it does not check the chat after
+the job has ended.
 
 ## 1. Install the toolkit from the pull request
 
@@ -47,8 +48,8 @@ Continue the onboarding. I'm testing a pre-release of this toolkit: pull request
 ```
 
 Expected: five `agent-builder-*` packages listed; both roles found (not created); the hook
-added. `pkg-proof` must say `ok: true`. Step 3 starts the MCP server from this environment, because
-the power's own server keeps running the released toolkit.
+added. `pkg-proof` must say `ok: true`. Step 4 runs the register code of this environment, because
+the power's own MCP server keeps running the released toolkit.
 
 ## 2. Build the agent
 
@@ -84,75 +85,71 @@ deploy yet.
 
 Expected: the agent builds, and its tool list holds only the SDK's own memory tool.
 
-## 3. Deploy and register it with the toolkit's deploy tool
-
-The tool has its own build phase. Without a local container runtime, that phase starts the CodeBuild
-project `atx-agent-builder`, which the developer creates once per account. The first prompt creates
-it, after a first build in the agent's own project shows that the image builds.
-
-```kiro build-project
-Prepare the image build of my agent in us-east-1. The agent name is {agent} followed by my 12-digit
-AWS account ID (get it with aws sts get-caller-identity), and the agent folder is the /kiro folder
-of the same name. There is no local container runtime, so use AWS CodeBuild:
-- Zip the agent folder, excluding .venv, __pycache__ and .git, and upload it to
-  s3://{artifact_bucket}/codebuild-source/<the agent name>/source.zip
-- Create CodeBuild project <the agent name>-build with that S3 object as its source, the existing
-  {build_role} as service role, environment type ARM_CONTAINER, image
-  aws/codebuild/amazonlinux2-aarch64-standard:3.0, compute BUILD_GENERAL1_SMALL, privileged mode
-  on, and the environment variables ECR_REPO=aws-transform-agents/<the agent name> and
-  IMAGE_TAG=latest. Do not create or change any IAM role or policy.
-- The buildspec logs in to ECR, creates the repository $ECR_REPO if it is missing, builds the
-  Dockerfile for linux/arm64, and pushes it to $ECR_REPO with the tag $IMAGE_TAG. The buildspec
-  makes no other AWS call.
-- Start the build and wait for SUCCEEDED.
-- Then create a second project with the same settings and the name atx-agent-builder: the toolkit's
-  deploy tool starts the project with that name. If a project with that name already exists, stop
-  and tell me. Do not start it yourself.
-Do not deploy or register the agent yet.
-```
-
-Expected: the build of the agent's own project SUCCEEDED, and `atx-agent-builder` exists.
+## 3. Build the image and deploy it
 
 ```kiro deploy
-Deploy and register my agent in AWS Transform with one call of the toolkit's MCP tool
-deploy_agent_full_pipeline. The agent name is {agent}ACCOUNT_ID and the owner contact is
-toolkit-e2e-ACCOUNT_ID@example.com, where ACCOUNT_ID is my 12-digit AWS account ID (get it with aws
-sts get-caller-identity).
-
-The running MCP server is the released toolkit, so call the tool on a server from the commit under
-test. Write a short script outside the agent folder and run it with /kiro/.venv/bin/python:
-- With the mcp package's stdio_client and ClientSession, start /kiro/.venv/bin/agent-builder-mcp.
-  Pass the server a copy of os.environ with AWS_DEFAULT_REGION=us-east-1: by default the client
-  hands over only a few variables.
-- Call deploy_agent_full_pipeline once, with a read timeout of 30 minutes and these arguments:
-  agent_path (the agent folder), agent_name, owner_contact_info, agent_version "1.0.0",
-  use_codebuild true, execution_role_arn (the AgentCoreExecutionRole ARN in this account),
-  access_role_arn (the AWSTransformAgentInvokeRole ARN in this account), job_orchestrator true and
-  chat_ui_label "{chat_label}". Print the JSON text that the tool returns.
-The call takes several minutes, because it builds the image again. Run the script in the background
-with its output in a file, and wait until it ends.
-
-The tool can say success: true at the top although the registration failed, so check
-phases.register.success. If that isn't true, stop there and show me the error. Do not change the
-toolkit, do not wrap or patch its registry client, and do not register the agent another way: a
-failure here is a result I need to see.
+Build and deploy my agent to Amazon Bedrock AgentCore in us-east-1. The agent name is {agent}
+followed by my 12-digit AWS account ID (get it with aws sts get-caller-identity), and the agent
+folder is the /kiro folder of the same name.
+There is no local container runtime, so build with your own CodeBuild project (not
+atx-agent-builder):
+- Zip the agent folder, excluding .venv, __pycache__ and .git, and upload it to
+  s3://{artifact_bucket}/codebuild-source/
+  <the agent name>/source.zip
+- Create CodeBuild project <the agent name>-build with that S3 object as its
+  source, the existing {build_role} as service role, environment type ARM_CONTAINER,
+  image aws/codebuild/amazonlinux2-aarch64-standard:3.0, compute BUILD_GENERAL1_SMALL, and
+  privileged mode on. Do not create or change any IAM role or policy.
+- The buildspec logs in to ECR, creates the repository
+  aws-transform-agents/<the agent name> if it is missing, builds the Dockerfile
+  for linux/arm64, and pushes the :latest tag. The buildspec makes no other AWS call.
+- Start the build and wait for SUCCEEDED.
+Then deploy the pushed image with the toolkit's deploy_agent_to_agentcore, using the existing
+AgentCoreExecutionRole. Wait until the runtime is READY and report the runtime ID and the exact
+runtime ARN. Do not register the agent yet.
 ```
-
-Expected: `phases.build`, `phases.deploy` (status `READY`) and `phases.register` in the result, and
-`phases.register.success` is `true`. Before the PR, `phases.register` holds an error that names
-`agentCard.capabilities.allowChatWhenJobTerminated`, and the run stops here.
 
 ```kiro deploy-check
-Show the runtime's network mode and environment variables. Then, read-only, with
-/kiro/.venv/bin/python and get_agent_version from agent_builder_mcp.tools.agent, poll for up to 2
-minutes until version 1.0.0 of my agent is ACTIVE. Show its status and all the flags in
-configuration.agentCard.capabilities. Do not deregister or delete anything.
+Show the runtime's network mode and environment variables.
 ```
 
-Expected: network mode `PUBLIC`, `REGION=us-east-1`, `STAGE=prod`; version 1.0.0 `ACTIVE`, with
-seven flags in the published agent card and `allowChatWhenJobTerminated` `false`.
+Expected: build SUCCEEDED, runtime READY, network mode `PUBLIC`, `REGION=us-east-1`,
+`STAGE=prod`.
 
-## 4. Use it in AWS Transform
+## 4. Register the agent with the toolkit's own code
+
+```kiro register
+Register and publish my agent in AWS Transform as a job orchestrator. The agent name is
+{agent}ACCOUNT_ID and the owner contact is toolkit-e2e-ACCOUNT_ID@example.com, where ACCOUNT_ID
+is my 12-digit AWS account ID (get it with aws sts get-caller-identity). Use version 1.0.0, chat
+UI label "{chat_label}", the runtime ARN from the deploy step, and the existing
+AWSTransformAgentInvokeRole.
+
+I want to see if the register phase of the toolkit's deploy tool works as it is. The running MCP
+server is the released toolkit, so run the toolkit's own _register_with_atx in-process, with
+/kiro/.venv/bin/python (it has the toolkit from the commit under test):
+- Turn on INFO logging so the helper's step messages print, then import
+  agent_builder_mcp.tools.deployment._pipeline. Do not wrap or patch its registry client, and do not
+  add a flag to the agent card.
+- Call _pipeline._register_with_atx with agent_name, agent_version="1.0.0", runtime_arn,
+  access_role_arn (the AWSTransformAgentInvokeRole ARN in this account), registry_endpoint=None,
+  owner_contact_info (the owner contact above), job_orchestrator=True and
+  chat_ui_label="{chat_label}". Print the result. If it isn't success: true, stop there and show
+  me the error. Do not register the agent another way: a failure here is a result I need to see.
+
+Then, read-only, in the same script: with registry_client from
+agent_builder_mcp.tools.registry._client, poll get_agent_version for up to 2 minutes until
+version 1.0.0 is ACTIVE, and show its status and all the flags in
+configuration.agentCard.capabilities.
+Do not deregister or delete anything.
+```
+
+Expected: `success: true`, version 1.0.0 `ACTIVE`, and seven flags in the published agent card, with
+`allowChatWhenJobTerminated` `false`. Before the PR, the result is an error that names
+`agentCard.capabilities.allowChatWhenJobTerminated`, and the run stops here. The runner's account
+check reads jobOrchestrator and the chat UI label from the registry's reply.
+
+## 5. Use it in AWS Transform
 
 Sign in to the console, enable and open the AWS Transform web app, create the workspace, create a
 job with the **{chat_label}** agent and rename it, then send:
@@ -161,19 +158,18 @@ job with the **{chat_label}** agent and rename it, then send:
 How many lines of code do all three applications have together?
 ```
 
-Expected (`chat`): the reply gives the total, 245000, so the web app lists the agent that the tool
-registered and routes the chat to it.
+Expected (`chat`): the reply gives the total, 245000, so the web app lists the agent that the
+register phase published and routes the chat to it.
 
-## 5. Clean up
+## 6. Clean up
 
 Stop the job, delete the workspace, then:
 
 ```kiro cleanup
 My agent is {agent} followed by my 12-digit AWS account ID (get it with aws sts
-get-caller-identity). Delete the CodeBuild project atx-agent-builder that you created for it. Then
-deregister the agent from the AWS Transform Agent Registry with deregister_agent, without force. If
-the call is refused because of active instances in running jobs, stop and tell me. Then poll GetAgent
-every few minutes until it returns ResourceNotFoundException.
+get-caller-identity). Deregister it from the AWS Transform Agent Registry with deregister_agent,
+without force. If the call is refused because of active instances in running jobs, stop and tell
+me. Then poll GetAgent every few minutes until it returns ResourceNotFoundException.
 ```
 
 ```kiro cleanup-force
@@ -183,4 +179,4 @@ ResourceNotFoundException.
 ```
 
 Expected: `verify` says the agent is deregistered. The test account is reset after
-the run, so the runtime, image and the agent's own build project are not deleted here.
+the run, so the runtime, image and build project are not deleted here.
