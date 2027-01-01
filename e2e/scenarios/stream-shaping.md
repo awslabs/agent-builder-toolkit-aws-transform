@@ -9,7 +9,7 @@ simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e
 {
   "id": "stream-shaping",
   "title": "Options that shape what a streamed turn sends and stores",
-  "pr": 999999,
+  "pr": 171,
   "agent": "streamopt-",
   "chat_label": "Stream Options Demo",
   "workspace": "toolkit-pr-e2e",
