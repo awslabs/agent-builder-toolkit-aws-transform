@@ -136,6 +136,7 @@ def agent_factory(mcp_client, storage_dir):
     )
 ```
 
+- Of the two factories, only `create_default_async_orchestrator_with_subagent` takes `excluded_mcp_tool_names`, `enable_skills` and `enable_platform_skills`. The other one raises `TypeError` for them.
 - `excluded_mcp_tool_names` filters MCP tools only. An MCP tool named in either set is left off.
 - `excluded_tool_names` also removes the tools that `enable_platform_skills=True` adds: `read_platform_skill_file`, `render_a2ui_surface` and `suggest_replies`. The packaged skills still tell the model to use them. With that flag, the factory logs a warning when either set removes a tool that the platform contract needs, such as `put_job_plan`, and nothing else provides it.
 - Tools that a plugin registers are not filtered by `excluded_tool_names`. The `skills` tool of `enable_skills=True` or `enable_platform_skills=True` comes from a plugin, so `excluded_tool_names` does not remove it.
