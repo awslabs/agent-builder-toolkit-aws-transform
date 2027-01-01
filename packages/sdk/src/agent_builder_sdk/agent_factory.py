@@ -143,6 +143,7 @@ def _create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     enable_transient_retry: bool = True,
+    enable_code_interpreter: bool = False,
 ) -> OrchestratorT:
     logger.info("Creating default orchestrator with full feature set")
 
@@ -175,7 +176,7 @@ def _create_default_orchestrator(
 
     # Build the skills plugin from whichever sources are turned on. The packaged platform skills
     # (HITL protocol, job plan, artifact I/O, ...) teach an agent the platform; a team's
-    # own skills_dir layers on top. Both are opt-in, so with neither flag set no plugin is built
+    # own skills_dir layers on top. All are opt-in, so with no flag set no plugin is built
     # and behavior is unchanged. The order is load-bearing: AgentSkills keeps the later source
     # when two skills share a name, so the team's skill replaces the packaged one.
     skills_sources: list[Any] = []
@@ -185,6 +186,14 @@ def _create_default_orchestrator(
         custom_tools.append(read_platform_skill_file)
         # The a2ui-rendering and a2ui-ux-patterns skills deliver through these.
         custom_tools.extend([render_a2ui_surface, suggest_replies])
+    if enable_code_interpreter:
+        from agent_builder_sdk.experimental.code_interpreter import (
+            SKILLS_DIR,
+            create_code_interpreter_tools,
+        )
+
+        skills_sources.append(str(SKILLS_DIR))
+        custom_tools.extend(create_code_interpreter_tools())
     if enable_skills:
         skills_sources.append(skills_dir or os.environ.get("STRANDS_SKILLS_DIR") or "./skills")
 
@@ -507,6 +516,8 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    *,
+    enable_code_interpreter: bool = False,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -537,7 +548,7 @@ def create_default_async_orchestrator_with_subagent(
             or defaults to ./skills
         enable_code_execution: Enable experimental local Python code execution tool.
             WARNING: Code executes locally without sandboxing. Use with caution.
-            For sandboxed execution, AgentCore Code Interpreter integration is planned.
+            For sandboxed execution, use enable_code_interpreter.
         enable_blank_reply_continuation: Ask the model once more for its reply when a turn ends
             empty right after tool results (see BlankReplyHookProvider).
         enable_prompt_caching: Turn on Bedrock prompt caching for the orchestrator's model (see
@@ -560,8 +571,9 @@ def create_default_async_orchestrator_with_subagent(
             local file and the base64 SHA-256 digest of its bytes, and no tool of this agent
             writes a file or computes a digest. The contract makes an upload mandatory for
             each result the user receives and for each approval summary, so also set
-            enable_code_execution=True (not sandboxed) or pass a tool in custom_tools that
-            does both. This is not checked and gives no warning.
+            enable_code_interpreter=True (sandboxed), enable_code_execution=True (not sandboxed)
+            or pass a tool in custom_tools that does both. This is not checked and gives no
+            warning.
             With enable_skills also set, a skill in skills_dir replaces the packaged skill of
             the same name. read_platform_skill_file never reads skills_dir: for a replaced
             skill it still returns the packaged skill's reference files, so put the reference
@@ -570,6 +582,11 @@ def create_default_async_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_code_interpreter: Add the experimental tools that run Python in an AgentCore Code
+            Interpreter sandbox and copy files between it and /tmp/agent_files, and load the
+            sandbox-compute skill. The agent's role needs four bedrock-agentcore actions, see
+            create_code_interpreter_tools. To stop the sandbox when the job ends or the agent
+            stops, pass stop_sandbox_sessions to the server's notification processors.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -611,6 +628,7 @@ def create_default_async_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_code_interpreter=enable_code_interpreter,
     )
 
 

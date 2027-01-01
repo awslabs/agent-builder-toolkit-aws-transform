@@ -3050,6 +3050,72 @@ If you construct your own orchestrator, you can pass `ArtifactDeliveryHookProvid
 
 Your agent automatically has access to AWS Transform tools via MCP integration (AWS Transform MCP).
 
+#### Code Interpreter Tools (Experimental)
+
+`enable_code_interpreter` of `create_default_async_orchestrator_with_subagent` lets the model run Python in an Amazon Bedrock AgentCore Code Interpreter sandbox. The other factories do not have this flag. It is off by default and experimental: the API may change.
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_orchestrator_with_subagent
+
+agent = create_default_async_orchestrator_with_subagent(
+    system_prompt="...",
+    enable_code_interpreter=True,
+)
+```
+
+| Tool | Use |
+|---|---|
+| `code_interpreter` | Run Python and wait for its output |
+| `run_code_async`, `check_code_status` | Run Python in the background, ask for its output later |
+| `stage_file_to_sandbox`, `stage_file_from_sandbox` | Copy a file into or out of the sandbox |
+
+The flag also loads the `sandbox-compute` skill, which tells the model how to use them. Credentials in the output are redacted, best effort.
+
+The tools copy files from and to one folder of the container, `/tmp/agent_files`. Save the files that the model works on there, for example with `output_dir="/tmp/agent_files"` in `download_artifact`. Each file in it can reach the model and the sandbox, so never put credentials or the agent's `storage_dir` in it. All agents in the container share the folder, also the agents of different users of a job. To use another folder, or to give the tools to a subagent, pass `create_code_interpreter_tools(work_dir)` in `custom_tools` instead of the flag. It is in `agent_builder_sdk.experimental.code_interpreter`, and so is `SKILLS_DIR`, the folder of the skill.
+
+- Network: the default interpreter, `aws.codeinterpreter.v1`, uses the Sandbox network mode. It is the most restrictive mode: no internet access, and the code gets no AWS credentials. The mode can still reach Amazon S3, so do not treat the sandbox as a place that data cannot leave. Your own interpreter can use the Public or VPC mode and an execution role. Choose them only when the code needs them.
+- Each agent has its own session. It starts at the first call and ends after a fixed time, also while code runs. Its files and variables are then gone, and the next tool call tells the model so. An agent that is built again, for example after it was idle with `streaming_config`, starts with a new session.
+- A file can have 16 MiB. `code_interpreter` waits 2 minutes, and `run_code_async` is for longer code.
+- boto3 1.39.8 or later is required.
+
+| Environment variable | Default | Effect |
+|---|---|---|
+| `ATX_CODE_INTERPRETER_ID` | `aws.codeinterpreter.v1` | The interpreter to use. |
+| `ATX_CODE_INTERPRETER_SESSION_TIMEOUT_SECONDS` | `900` | How long a session lives, 1 to 28800 seconds. Raise it when background code runs longer. |
+
+The runtime role of the agent needs these actions. For your own interpreter, use the resource `arn:aws:bedrock-agentcore:REGION:ACCOUNT_ID:code-interpreter-custom/INTERPRETER_ID`.
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "bedrock-agentcore:StartCodeInterpreterSession",
+    "bedrock-agentcore:InvokeCodeInterpreter",
+    "bedrock-agentcore:GetCodeInterpreterSession",
+    "bedrock-agentcore:StopCodeInterpreterSession"
+  ],
+  "Resource": "arn:aws:bedrock-agentcore:REGION:aws:code-interpreter/aws.codeinterpreter.v1"
+}
+```
+
+A session costs money until it ends. To stop it when the job ends or the agent is stopped, give `stop_sandbox_sessions` to the server:
+
+```python
+from agent_builder_sdk.custom_types.notification_types import NotificationType
+from agent_builder_sdk.experimental.code_interpreter import stop_sandbox_sessions
+from agent_builder_sdk.notification import JobStatusProcessor, OrchAgentStopProcessor
+
+server = AgentRuntimeServer(
+    agent_factory=agent_factory,
+    notification_processors={
+        NotificationType.JOB_STATUS_CHANGE: JobStatusProcessor(on_job_end=stop_sandbox_sessions),
+        NotificationType.ORCH_AGENT_STOP_EVENT: OrchAgentStopProcessor(on_stop=stop_sandbox_sessions),
+    },
+)
+```
+
+Without this, for example in a subagent, or when the container is killed, the session ends at its timeout.
+
 ## AWS Transform Agentic API Specification
 
 ### Common Error Responses
