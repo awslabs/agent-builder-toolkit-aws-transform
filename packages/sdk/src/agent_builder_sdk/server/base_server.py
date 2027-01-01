@@ -9,12 +9,13 @@ import logging
 import os
 import uuid
 from abc import ABC, abstractmethod
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 from starlette_context import context as request_context
 from strands.telemetry import StrandsTelemetry
 
@@ -55,6 +56,17 @@ if TYPE_CHECKING:
     from agent_builder_sdk.streaming.config import StreamingConfig
 
 logger = logging.getLogger(__name__)
+
+
+class _TurnResponse(StreamingResponse):
+    """Closes its generator when the client leaves while a frame is being sent. Starlette only drops
+    it then, and the garbage collector can take long to end the turn."""
+
+    body_iterator: Any
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with aclosing(self.body_iterator):
+            await super().__call__(scope, receive, send)
 
 
 class BaseServer(ABC):
@@ -443,7 +455,7 @@ class BaseServer(ABC):
                     )
                     yield f"data: {json.dumps(terminal)}\n\n"
 
-        return StreamingResponse(gen(), media_type="text/event-stream")
+        return _TurnResponse(gen(), media_type="text/event-stream")
 
     def _build_conversation_id(self, user_id: Optional[str]) -> str:
         """Build a stable id for the user's conversation on a streaming turn, so every turn

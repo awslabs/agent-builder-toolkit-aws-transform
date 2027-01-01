@@ -17,7 +17,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from structlog.contextvars import bound_contextvars
 
@@ -53,6 +53,8 @@ class LocalRequestQueue(RequestQueue):
         self._requests: Dict[str, QueueRequest] = {}
         self._queue_order: List[str] = []  # Request IDs in priority order
         self._last_loaded: float = 0.0
+        # Only in memory, so that a restart finds these requests in the queue order
+        self._set_aside: Set[str] = set()
 
         # Initialize files if they don't exist
         self._initialize_storage()
@@ -190,15 +192,12 @@ class LocalRequestQueue(RequestQueue):
                     for request_id in self._queue_order[:]:
                         with bound_contextvars(**{"queue.request.id": request_id}):
                             task = self._requests.get(request_id)
-                            if task and task.status == RequestStatus.PENDING:
-                                # Mark as processing
-                                task.status = RequestStatus.PROCESSING
-                                task.started_at = datetime.now(timezone.utc)
-                                task.updated_at = datetime.now(timezone.utc)
-                                # Remove from queue order
-                                self._queue_order.remove(request_id)
-                                # Save changes
-                                await self._save_to_disk()
+                            if (
+                                task
+                                and task.status == RequestStatus.PENDING
+                                and request_id not in self._set_aside
+                            ):
+                                await self._start(task)
 
                                 logger.info(f"Dequeued request {request_id}")
                                 return task
@@ -218,6 +217,38 @@ class LocalRequestQueue(RequestQueue):
             # Wait a bit before checking again
             await asyncio.sleep(0.1)
 
+    async def _start(self, task: QueueRequest) -> None:
+        """Mark a pending task as processing. The caller holds the file lock."""
+        task.status = RequestStatus.PROCESSING
+        task.started_at = task.updated_at = datetime.now(timezone.utc)
+        self._queue_order.remove(task.request_id)
+        await self._save_to_disk()
+
+    async def set_aside(self, request_id: str) -> None:
+        """Put a dequeued task back in the queue order, where only resume finds it."""
+        async with self._file_lock():
+            await self._load_from_disk()
+            task = self._requests.get(request_id)
+            if task and task.status == RequestStatus.PROCESSING:
+                self._set_aside.add(request_id)
+                task.status = RequestStatus.PENDING
+                task.started_at = None
+                task.updated_at = datetime.now(timezone.utc)
+                self._queue_order.append(request_id)
+                self._sort_queue_by_priority()
+                await self._save_to_disk()
+
+    async def resume(self, request_id: str) -> bool:
+        """Start a task that was set aside, if it is still pending."""
+        async with self._file_lock():
+            await self._load_from_disk()
+            self._set_aside.discard(request_id)
+            task = self._requests.get(request_id)
+            if not task or task.status != RequestStatus.PENDING:
+                return False
+            await self._start(task)
+            return True
+
     async def peek(self) -> Optional[QueueRequest]:
         """Return the next task without removing it from the queue."""
         async with self._file_lock():
@@ -227,7 +258,11 @@ class LocalRequestQueue(RequestQueue):
                 # Find next pending task
                 for request_id in self._queue_order:
                     task = self._requests.get(request_id)
-                    if task and task.status == RequestStatus.PENDING:
+                    if (
+                        task
+                        and task.status == RequestStatus.PENDING
+                        and request_id not in self._set_aside
+                    ):
                         return task
 
                 return None

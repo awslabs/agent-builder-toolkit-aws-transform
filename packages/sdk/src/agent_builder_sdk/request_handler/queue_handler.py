@@ -14,7 +14,7 @@ import time
 from contextlib import nullcontext
 from contextvars import Token
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from strands.agent import AgentResult
 from structlog.contextvars import bound_contextvars
@@ -38,6 +38,7 @@ from ..orchestrator_strands.conversation.repository import (
     turn_deadline,
     turn_error_note,
 )
+from ..orchestrator_strands.conversation.turns import ConversationTurns
 from ..ui_chat.a2ui import add_missing_surfaces
 from ..ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from ..util.suggestions_manager import (
@@ -97,6 +98,14 @@ class QueueRequestHandler(RequestHandler):
         self.persisted_turns_started = 0
         # Suggestions of the current persist=False turn, for its stored response.
         self._turn_suggestions: Optional[List[str]] = None
+        # Shared with the streaming agents of the server, so a queued and a streamed turn of one
+        # conversation never run at the same time.
+        self._conversation_turns = ConversationTurns(on_stream_end=self._hold_after_stream)
+        # Received requests whose conversation was busy, oldest first: (conversation, request,
+        # message data). The request is None when a subclass receives it from elsewhere.
+        self._set_aside: List[Tuple[str, Optional[QueueRequest], Dict[str, Any]]] = []
+        self._held_conversation: Optional[str] = None
+        self._waits_for_turn = False  # the worker runs and has no turn
 
     async def receive_request(self) -> Optional[Dict[str, Any]]:
         """
@@ -266,6 +275,75 @@ class QueueRequestHandler(RequestHandler):
         window = self.delayed_timeout if has_sender else self.timeout
         return time.monotonic() + (arrival + window - time.time())
 
+    async def _next_turn(self) -> Dict[str, Any]:
+        """Wait for the next request whose conversation is free, and hold that conversation until
+        ``_release_conversation``. The request of a busy conversation is set aside, so the requests
+        of other conversations go on; it runs before any later request of its own conversation."""
+        self._waits_for_turn = True
+        try:
+            while True:
+                message_data = await self._resume_set_aside()
+                if message_data is not None:
+                    return message_data
+                if self._set_aside and self._set_aside[-1][1] is None:
+                    # A subclass that receives from elsewhere may keep state of its last request,
+                    # so it receives no other one until that request has run.
+                    await asyncio.sleep(0.1)
+                    continue
+                message_data = await self.receive_request()
+                if message_data is None:
+                    continue
+                if not message_data.get("persist", True):
+                    # It stores nothing, so it can run beside a stream.
+                    self._release_conversation()
+                    return message_data
+                context = message_data["context"]
+                conversation, _ = classify_source(
+                    ConversationContext(
+                        user_id=context.user_id, agent_instance_id=context.agent_instance_id
+                    )
+                )
+                if self._hold(conversation):
+                    return message_data
+                logger.info("Set request %s aside for now", message_data["request_id"])
+                request, self._current_request = self._current_request, None
+                self._set_aside.append((conversation, request, message_data))
+                if request is not None:
+                    await self.request_queue.set_aside(request.request_id)
+        finally:
+            self._waits_for_turn = False
+
+    async def _resume_set_aside(self) -> Optional[Dict[str, Any]]:
+        for index, (conversation, request, message_data) in enumerate(self._set_aside):
+            if conversation == self._held_conversation or self._hold(conversation):
+                del self._set_aside[index]
+                self._current_request = request
+                self._turn_suggestions = None
+                if request is None or await self.request_queue.resume(request.request_id):
+                    return message_data
+                logger.info("Request %s is not pending any more", message_data["request_id"])
+                self._current_request = None
+                self._release_conversation()
+                return await self._resume_set_aside()
+        return None
+
+    def _hold(self, conversation: str) -> bool:
+        if self._held_conversation is None and self._conversation_turns.begin_queued(conversation):
+            self._held_conversation = conversation
+            return True
+        return False
+
+    def _hold_after_stream(self, conversation: str) -> None:
+        """Hold the conversation for its request that was set aside, so that a user who streams
+        without a pause does not keep it waiting for ever."""
+        if self._waits_for_turn and any(waiting == conversation for waiting, *_ in self._set_aside):
+            self._hold(conversation)
+
+    def _release_conversation(self) -> None:
+        if self._held_conversation is not None:
+            self._conversation_turns.end_queued(self._held_conversation)
+            self._held_conversation = None
+
     async def start_processing(
         self,
         get_agent_func: Callable[[], Awaitable[AnyBaseAgent[ProcessMessageRequest, AgentResult]]],
@@ -281,9 +359,7 @@ class QueueRequestHandler(RequestHandler):
             while True:
                 try:
                     # Receive message from queue
-                    message_data = await self.receive_request()
-                    if message_data is None:
-                        continue
+                    message_data = await self._next_turn()
 
                     log_context = {
                         "queue.request.id": message_data["request_id"],
@@ -382,6 +458,7 @@ class QueueRequestHandler(RequestHandler):
                         else:
                             await self.handle_request_error(e)
                 finally:
+                    self._release_conversation()
                     if note_token is not None:
                         turn_error_note.reset(note_token)
                         note_token = None

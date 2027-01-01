@@ -2593,7 +2593,7 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Abstract base class for request queue implementations.\n\nThis interface defines the contract for request queue implementations,\nsupporting operations like enqueue, dequeue, and request status management.",
     "signature": "RequestQueue()",
-    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: ABC\n\nMethods:\n  async enqueue(request: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async set_aside(request_id: str) -> None\n  async resume(request_id: str) -> bool\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "RequestQueue.clear",
@@ -2642,6 +2642,22 @@
     "module": "agent_builder_sdk.message_queue.interface",
     "docstring": "Return the next request without removing it from the queue.\n\nReturns:\n    The next request to process, or None if queue is empty",
     "signature": "async peek() -> Optional[QueueRequest]"
+  },
+  {
+    "name": "RequestQueue.resume",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/interface.py",
+    "module": "agent_builder_sdk.message_queue.interface",
+    "docstring": "Start a request that was set aside. The check and the update must be one step for\nevery other change of its status.\n\nArgs:\n    request_id: Identifier of the request that was set aside\n\nReturns:\n    True if the request is to be processed now, False if it is not PENDING any more",
+    "signature": "async resume(request_id: str) -> bool"
+  },
+  {
+    "name": "RequestQueue.set_aside",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/interface.py",
+    "module": "agent_builder_sdk.message_queue.interface",
+    "docstring": "Keep a dequeued request for later: it is PENDING again, and this queue object gives it\nout by ``resume`` only. After a restart, ``dequeue`` returns it like any other.\n\nNot abstract: in a queue without it, such a request keeps the status it got from\n``dequeue``, and a restart treats it like a request that was running.\n\nArgs:\n    request_id: Identifier of the dequeued request",
+    "signature": "async set_aside(request_id: str) -> None"
   },
   {
     "name": "RequestQueue.size",
@@ -2732,7 +2748,7 @@
     "module": "agent_builder_sdk.message_queue.local_queue",
     "docstring": "File-based request queue implementation that persists to disk.\n\nThis implementation uses JSON files to store requests and provides\npersistence across container restarts. It uses file locking\nto ensure thread safety in concurrent environments.",
     "signature": "LocalRequestQueue(storage_path: str = '/tmp/agent_queue')",
-    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
+    "description": "Extends: RequestQueue\n\nParameters:\n  storage_path: str (default='/tmp/agent_queue') - Directory path where queue data will be stored\n\nMethods:\n  async enqueue(task: QueueRequest) -> bool\n  async dequeue(timeout: Optional[float] = None) -> Optional[QueueRequest]\n  async set_aside(request_id: str) -> None\n  async resume(request_id: str) -> bool\n  async peek() -> Optional[QueueRequest]\n  async update_request_status(request_id: str, status: RequestStatus, error_message: Optional[str] = None) -> bool\n  async get_request(request_id: str) -> Optional[QueueRequest]\n  async size() -> int\n  async clear() -> bool\n  async health_check() -> bool"
   },
   {
     "name": "LocalRequestQueue.clear",
@@ -2781,6 +2797,22 @@
     "module": "agent_builder_sdk.message_queue.local_queue",
     "docstring": "Return the next task without removing it from the queue.",
     "signature": "async peek() -> Optional[QueueRequest]"
+  },
+  {
+    "name": "LocalRequestQueue.resume",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/local_queue.py",
+    "module": "agent_builder_sdk.message_queue.local_queue",
+    "docstring": "Start a task that was set aside, if it is still pending.",
+    "signature": "async resume(request_id: str) -> bool"
+  },
+  {
+    "name": "LocalRequestQueue.set_aside",
+    "kind": "method",
+    "file": "agent_builder_sdk/message_queue/local_queue.py",
+    "module": "agent_builder_sdk.message_queue.local_queue",
+    "docstring": "Put a dequeued task back in the queue order, where only resume finds it.",
+    "signature": "async set_aside(request_id: str) -> None"
   },
   {
     "name": "LocalRequestQueue.size",
@@ -3516,6 +3548,47 @@
     "module": "agent_builder_sdk.orchestrator_strands.conversation.repository",
     "docstring": "Whether the note was left for ``raised``, as raised or as the cause of the exception\nStrands wraps a model error in after the first event-loop cycle.",
     "signature": "explains(raised: BaseException) -> bool"
+  },
+  {
+    "name": "ConversationTurns",
+    "kind": "class",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/turns.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.turns",
+    "docstring": "The conversations that have a turn running, by the source id of ``classify_source``.\n\nTwo turns that run at the same time mix their messages in the one stored history, and a tool\nresult that no longer follows its tool call makes the model refuse every later turn.\n\nOnly a stream ever waits, for the queued turn of its conversation and for at most\n``STREAM_WAIT_SECONDS``. The queue worker sets a request of a busy conversation aside, and a\nsecond stream is refused, so no two turns can wait for each other. Use it on one event loop.\n\nArgs:\n    on_stream_end: Called with the conversation when its stream ends, before any other stream\n        can start. The queue worker then takes it for the request that it set aside.",
+    "signature": "ConversationTurns(on_stream_end: Callable[[str], None]) -> None",
+    "description": "Parameters:\n  on_stream_end: Callable[[str], None] (required) - Called with the conversation when its stream ends, before any other stream can start. The queue worker then takes it for the request that it set aside.\n\nMethods:\n  begin_queued(conversation: str) -> bool\n  end_queued(conversation: str) -> None\n  async begin_stream(conversation: str) -> None\n  end_stream(conversation: str) -> None"
+  },
+  {
+    "name": "ConversationTurns.begin_queued",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/turns.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.turns",
+    "docstring": "Start a queued turn, unless the conversation is busy (False).",
+    "signature": "begin_queued(conversation: str) -> bool"
+  },
+  {
+    "name": "ConversationTurns.begin_stream",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/turns.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.turns",
+    "docstring": "Start a streamed turn, after the queued turn of the conversation if one runs.\n\nRaises:\n    ConcurrencyException: Another stream of the conversation runs or waits, or the queued\n        turn did not end in time.",
+    "signature": "async begin_stream(conversation: str) -> None"
+  },
+  {
+    "name": "ConversationTurns.end_queued",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/turns.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.turns",
+    "docstring": "End the queued turn. A stream that waits for it goes on.",
+    "signature": "end_queued(conversation: str) -> None"
+  },
+  {
+    "name": "ConversationTurns.end_stream",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/turns.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.turns",
+    "docstring": "End the streamed turn.",
+    "signature": "end_stream(conversation: str) -> None"
   },
   {
     "name": "EvaluateAgent",
