@@ -1284,6 +1284,7 @@ class TestPlatformKnowledge:
     @pytest.mark.parametrize(
         "rule",
         [
+            "Where your own instructions give you another path to the bucket, follow them.",
             "or it is the only connector tool you have, use `create_s3_connector_hitl_task`",
             "If you already have the id of a connector for that bucket, from an earlier step or from "
             "the user, use it and create no task.",

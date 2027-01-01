@@ -9,8 +9,9 @@ The platform S3 connector (type `platform|s3|1`) gives this job temporary access
 in the customer's AWS account.
 
 The platform tools ask for the connector, but none of them reads or writes the bucket. That takes a
-tool your builder added, one that accepts the connector id. If neither you nor a subagent that does
-the step has such a tool, do not ask for a connector: say plainly that you cannot reach the bucket.
+tool your builder added, one that accepts the connector id. Where your own instructions give you
+another path to the bucket, follow them. If neither you nor a subagent that does the step has such a
+tool or path, do not ask for a connector: say plainly that you cannot reach the bucket.
 
 If your instructions ask for a mainframe or .NET modernization S3 connector, or it is the only
 connector tool you have, use `create_s3_connector_hitl_task`. This skill is about the platform
