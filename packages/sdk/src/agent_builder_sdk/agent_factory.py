@@ -7,11 +7,12 @@ Agent factory functions for creating orchestrator instances.
 import logging
 import os
 from pathlib import Path
-from typing import Any, Optional, Set, TypeVar, Union
+from typing import Any, Iterable, Optional, Set, TypeVar, Union
 
 from botocore.config import Config as BotocoreConfig
 from strands.hooks import HookProvider
 from strands.models.model import Model
+from strands.plugins import Plugin
 from strands.tools import tool
 from strands.tools.mcp.mcp_client import MCPClient
 
@@ -143,7 +144,16 @@ def _create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     enable_transient_retry: bool = True,
+    plugins: Optional[Iterable[Plugin]] = None,
+    excluded_tool_names: Optional[Set[str]] = None,
 ) -> OrchestratorT:
+    caller_plugins = list(plugins or ())
+    for plugin in caller_plugins:
+        if not isinstance(plugin, Plugin):
+            raise TypeError(f"plugins must contain strands Plugin instances, got {plugin!r}")
+    if isinstance(excluded_tool_names, str):
+        raise TypeError(f"excluded_tool_names must be a set of tool names, got the str {excluded_tool_names!r}")
+
     logger.info("Creating default orchestrator with full feature set")
 
     custom_tools: list[Any] = []
@@ -188,12 +198,13 @@ def _create_default_orchestrator(
     if enable_skills:
         skills_sources.append(skills_dir or os.environ.get("STRANDS_SKILLS_DIR") or "./skills")
 
-    skills_plugin = None
+    agent_plugins: list[Plugin] = []
     if skills_sources:
         from strands.vended_plugins.skills import AgentSkills
 
-        skills_plugin = AgentSkills(skills=skills_sources)
+        agent_plugins.append(AgentSkills(skills=skills_sources))
         logger.info(f"Created AgentSkills plugin for orchestrator: {skills_sources}")
+    agent_plugins.extend(caller_plugins)
 
     # Add experimental code execution tool if enabled
     if enable_code_execution:
@@ -234,22 +245,30 @@ def _create_default_orchestrator(
     # mutations, artifacts as the durable sink) whatever its task prompt says, so it is appended
     # rather than left to the caller's system_prompt.
     if enable_platform_skills:
+        excluded = set(excluded_tool_names or ())
+        excluded_from_mcp = excluded.union(excluded_mcp_tool_names or ())
         not_from_mcp = (
             _PLATFORM_CONTRACT_TOOL_NAMES
             if mcp_client is None
-            else _PLATFORM_CONTRACT_TOOL_NAMES.intersection(excluded_mcp_tool_names or ())
+            else _PLATFORM_CONTRACT_TOOL_NAMES & excluded_from_mcp
         )
-        missing = sorted(not_from_mcp - {getattr(t, "tool_name", None) for t in custom_tools})
+        # excluded_tool_names removes custom_tools too, but not the tools of a plugin.
+        custom_names = {getattr(t, "tool_name", None) for t in custom_tools} - excluded
+        plugin_names = {t.tool_name for plugin in caller_plugins for t in plugin.tools}
+        missing = sorted(not_from_mcp - custom_names - plugin_names)
         if missing:
-            reason = (
-                "no mcp_client was given"
-                if mcp_client is None
-                else "excluded_mcp_tool_names removes them"
-            )
+            if mcp_client is None:
+                reason = "no mcp_client was given"
+            elif excluded.isdisjoint(missing):
+                reason = "excluded_mcp_tool_names removes them"
+            elif excluded.issuperset(missing):
+                reason = "excluded_tool_names removes them"
+            else:
+                reason = "excluded_tool_names and excluded_mcp_tool_names remove them"
             logger.warning(
                 "enable_platform_skills appends a contract that tells the model the job plan, "
                 "job status, worklog, HITL and artifact tools are always available, but this "
-                f"agent has no {missing}: {reason} and custom_tools do not provide them."
+                f"agent has no {missing}: {reason} and no other custom tool or plugin provides them."
             )
         contract_prompt = get_platform_skills_contract_prompt()
         if contract_prompt:
@@ -270,9 +289,10 @@ def _create_default_orchestrator(
         model=model,
         boto_client_config=boto_client_config,
         trace_attributes=trace_attributes,
+        excluded_tool_names=excluded_tool_names,
         excluded_mcp_tool_names=excluded_mcp_tool_names,
         metrics_config=metrics_config,
-        plugins=[skills_plugin] if skills_plugin else None,
+        plugins=agent_plugins or None,
         locale=locale,
         enable_prompt_caching=enable_prompt_caching,
         **retry_kwargs,
@@ -366,6 +386,8 @@ def create_default_async_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    plugins: Optional[Iterable[Plugin]] = None,
+    excluded_tool_names: Optional[Set[str]] = None,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support.
 
@@ -390,6 +412,12 @@ def create_default_async_orchestrator(
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
+        plugins: Strands plugins to attach to the agent, in the given order. Raises TypeError
+            when an element is not a strands Plugin instance. A plugin's @tool method replaces a
+            factory, custom or MCP tool of the same name without an error.
+        excluded_tool_names: Names of tools to leave off the agent. Applies to the factory's own
+            tools (for example "memory"), custom_tools and MCP tools. Tools that a plugin
+            registers are not filtered. Raises TypeError for a bare str.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -413,6 +441,8 @@ def create_default_async_orchestrator(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        plugins=plugins,
+        excluded_tool_names=excluded_tool_names,
     )
 
 
@@ -507,6 +537,8 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    plugins: Optional[Iterable[Plugin]] = None,
+    excluded_tool_names: Optional[Set[str]] = None,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -553,9 +585,10 @@ def create_default_async_orchestrator_with_subagent(
             whatever system_prompt you pass). The contract tells the model that the job plan,
             job status, worklog, HITL and artifact tools are available, so pass an mcp_client
             that serves them. A warning is logged, and the contract is still appended, when a
-            tool that the contract's rules need is in excluded_mcp_tool_names or no mcp_client
-            is given, unless a tool of the same name is in custom_tools. The tools that the
-            mcp_client itself serves are not checked.
+            tool that the contract's rules need is in excluded_mcp_tool_names or
+            excluded_tool_names or no mcp_client is given, unless a plugin has a tool of the
+            same name, or custom_tools has one that excluded_tool_names does not remove. The
+            tools that the mcp_client itself serves are not checked.
             The mcp_client is not enough for uploads: the artifact tools take the path of a
             local file and the base64 SHA-256 digest of its bytes, and no tool of this agent
             writes a file or computes a digest. The contract makes an upload mandatory for
@@ -570,6 +603,20 @@ def create_default_async_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        plugins: Strands plugins to attach to the agent, in the given order, after the
+            AgentSkills plugin that enable_skills or enable_platform_skills adds (one plugin,
+            also when both are set). Raises TypeError when an element is not a strands Plugin
+            instance. Strands rejects two plugins with the same name, so do not pass an
+            AgentSkills plugin together with either flag. A plugin's @tool method replaces a
+            factory, custom or MCP tool of the same name without an error.
+        excluded_tool_names: Names of tools to leave off the agent. Applies to the factory's own
+            tools (for example "discover_subagents"), custom_tools and MCP tools, where
+            excluded_mcp_tool_names applies to MCP tools only; an MCP tool named in either set
+            is left off. It also applies to the tools that enable_platform_skills adds
+            (read_platform_skill_file, render_a2ui_surface and suggest_replies); the packaged
+            skills still tell the model to use them. Tools that a plugin registers are not
+            filtered; that includes the "skills" tool, which the AgentSkills plugin registers.
+            Raises TypeError for a bare str.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -611,6 +658,8 @@ def create_default_async_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        plugins=plugins,
+        excluded_tool_names=excluded_tool_names,
     )
 
 
