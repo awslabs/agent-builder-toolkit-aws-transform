@@ -295,6 +295,11 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
 
     out: List[BaseEvent] = []
 
+    if "messageStart" in (event.get("event") or {}):
+        # A call that a hook retries ends without an assistant message: end it here.
+        _end_model_call(state, out)
+        return out
+
     if _is_reasoning_text_delta(event):
         if not cfg.emit_reasoning:
             return []

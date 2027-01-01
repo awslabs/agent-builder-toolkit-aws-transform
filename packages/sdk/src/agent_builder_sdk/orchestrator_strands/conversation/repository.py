@@ -5,7 +5,7 @@
 from abc import ABC, abstractmethod
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Type, Union
 
 from strands.agent import Agent
 from strands.types.content import Message
@@ -33,13 +33,16 @@ class TurnErrorNote:
 
     text: Optional[str] = None
     suggestions: List[str] = field(default_factory=list)
-    exception: Optional[BaseException] = None
+    # A type when the hook runs before Strands creates the exception.
+    exception: Optional[Union[BaseException, Type[BaseException]]] = None
 
     def explains(self, raised: BaseException) -> bool:
         """Whether the note was left for ``raised``, as raised or as the cause of the exception
         Strands wraps a model error in after the first event-loop cycle."""
         if self.exception is None:
             return False
+        if isinstance(self.exception, type):
+            return isinstance(raised, self.exception)
         return raised is self.exception or raised.__cause__ is self.exception
 
 

@@ -284,11 +284,13 @@ def _tool_call() -> Message:
         (lambda messages: messages.append({"role": "user", "content": [{"text": "more"}]}), True),
         (lambda messages: messages.pop(0), False),
         (lambda messages: messages.__setitem__(0, dict(messages[0])), False),
+        (lambda messages: messages.__setitem__(2, dict(messages[2])), True),
     ],
-    ids=["appended", "trimmed", "first-message-replaced"],
+    ids=["appended", "trimmed", "first-message-replaced", "message-after-it-replaced"],
 )
 def test_model_call_strip_follows_a_changed_prefix(change: Any, kept: bool) -> None:
-    agent = _agent([{"role": "user", "content": [{"text": "u1"}]}, _tool_call()])
+    messages = [{"role": "user", "content": [{"text": text}]} for text in ("u1", "u2")]
+    agent = _agent([messages[0], _tool_call(), messages[1]])
     hook = _StripReplayedThinking()
     hook._strip_after_history_change(SimpleNamespace(agent=agent))
     assert _THINKING in agent.messages[1]["content"]
