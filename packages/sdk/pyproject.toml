@@ -59,6 +59,7 @@ agent_builder_sdk = [
     "platform_skills/*/SKILL.md",
     "platform_skills/*/references/*.md",
     "platform_skills/*/references/*.json",
+    "experimental/code_interpreter/skills/*/SKILL.md",
 ]
 
 [tool.pytest.ini_options]

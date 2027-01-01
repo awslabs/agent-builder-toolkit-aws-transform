@@ -209,6 +209,12 @@ server = AgentRuntimeServer(
 
 By default the server keeps HTTP connections alive between requests. If the first request after an idle period fails with a connection error, pass `close_connections=True` to `AgentRuntimeServer` or `StatelessAgentRuntimeServer`. The server then sends `Connection: close` on every response, so each request uses a new connection. A server with `streaming_config` always does this.
 
+## Sandboxed Python (opt-in, experimental)
+
+`enable_code_interpreter=True` in `create_default_async_orchestrator_with_subagent` adds tools that run Python in an Amazon Bedrock AgentCore Code Interpreter sandbox, also in the background, and copy files in and out. They can copy from and to one folder of the container, `/tmp/agent_files`, which all agents in the container share. They need boto3 1.39.8 or later and four IAM actions.
+
+For the limits, the network mode, the IAM policy and how to stop the sandbox when the job ends, see "Code Interpreter Tools (Experimental)" in the [developer guide](https://github.com/awslabs/agent-builder-toolkit-aws-transform/blob/main/packages/mcp-server/src/agent_builder_mcp/knowledge/data/dev_guide.md).
+
 ## Requirements
 
 - Python 3.11+

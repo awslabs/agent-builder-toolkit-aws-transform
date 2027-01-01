@@ -1017,7 +1017,10 @@ def test_factory_keeps_its_positional_parameter_order(name):
     parameters = inspect.signature(factories[name]).parameters
     params = list(parameters)
     assert params[: len(_V1_POSITIONAL[name])] == _V1_POSITIONAL[name]
-    assert params[-1] == "enable_transient_retry"
+    added = []
+    if name == "create_default_async_orchestrator_with_subagent":
+        added = ["enable_code_interpreter"]
+    assert params[-1 - len(added) :] == ["enable_transient_retry", *added]
     assert parameters["enable_transient_retry"].default is True
 
 
@@ -1092,6 +1095,42 @@ class TestPlatformKnowledge:
         assert call_kwargs["system_prompt"] == "task prompt"
         assert call_kwargs["plugins"] is None
         assert not {read_platform_skill_file, render_a2ui_surface, suggest_replies} & set(call_kwargs["custom_tools"])
+
+    @mock.patch("agent_builder_sdk.agent_factory.AsyncBaseOrchestrator")
+    def test_code_interpreter_flag(
+        self, mock_orchestrator: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+        def names_and_skills(**flags: Any) -> tuple[set[str], list[str]]:
+            create_default_async_orchestrator_with_subagent(
+                "task", model=mock.Mock(), storage_dir=str(tmp_path), **flags
+            )
+            kwargs = mock_orchestrator.call_args.kwargs
+            plugins = kwargs["plugins"] or []
+            agent = Agent(model=mock.Mock(), plugins=plugins, callback_handler=None)
+            skills = [s.name for plugin in plugins for s in plugin.get_available_skills(agent)]
+            tools = {t.tool_name for t in kwargs["custom_tools"] if hasattr(t, "tool_name")}
+            return tools, skills
+
+        sandbox = {
+            "code_interpreter", "run_code_async", "check_code_status",
+            "stage_file_to_sandbox", "stage_file_from_sandbox",
+        }
+        default_tools, default_skills = names_and_skills()
+        assert not default_tools & sandbox and default_skills == []
+        assert names_and_skills(enable_code_interpreter=True) == (
+            default_tools | sandbox, ["sandbox-compute"]
+        )
+        _, skills = names_and_skills(enable_code_interpreter=True, enable_platform_skills=True)
+        assert {"sandbox-compute", "hitl-loop"} <= set(skills)
+        specs = {
+            t.tool_name: t.tool_spec["description"]
+            for t in mock_orchestrator.call_args.kwargs["custom_tools"]
+            if hasattr(t, "tool_name")
+        }
+        for name in ("stage_file_to_sandbox", "stage_file_from_sandbox"):
+            assert f" {Path('/tmp/agent_files').resolve()}" in specs[name]
 
     def test_team_skill_replaces_the_platform_skill_of_the_same_name(self, tmp_path: Path) -> None:
         team_skill = tmp_path / "team" / "hitl-loop"
