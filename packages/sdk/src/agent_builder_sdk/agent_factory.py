@@ -33,6 +33,9 @@ from agent_builder_sdk.orchestrator_strands.hooks.blank_reply_hook_provider impo
 from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider import (
     ConversationHookProvider,
 )
+from agent_builder_sdk.orchestrator_strands.hooks.history_summary_hook_provider import (
+    HistorySummaryHookProvider,
+)
 from agent_builder_sdk.orchestrator_strands.hooks.memory_hook_provider import (
     MemoryHookProvider,
 )
@@ -143,6 +146,7 @@ def _create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     enable_transient_retry: bool = True,
+    summarize_history: bool = False,
 ) -> OrchestratorT:
     logger.info("Creating default orchestrator with full feature set")
 
@@ -220,6 +224,8 @@ def _create_default_orchestrator(
     ]
     if enable_blank_reply_continuation:
         hooks.append(BlankReplyHookProvider())
+    if summarize_history:
+        hooks.append(HistorySummaryHookProvider(conversation_repository))
 
     # Use provided system prompt or default
     if system_prompt is None:
@@ -297,6 +303,8 @@ def create_default_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
+    summarize_history: bool = False,
 ) -> BaseOrchestrator:
     """
     Create a BaseOrchestrator instance with full memory and conversation support.
@@ -325,6 +333,9 @@ def create_default_orchestrator(
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
+        summarize_history: Summarize the oldest half of a long conversation with one more model call
+            when it nears the model's context window, and store the summary in its place (see
+            HistorySummaryHookProvider). Off by default.
 
     Returns:
         Configured BaseOrchestrator instance with memory, hooks, and tools
@@ -349,6 +360,7 @@ def create_default_orchestrator(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        summarize_history=summarize_history,
     )
 
 
@@ -366,6 +378,8 @@ def create_default_async_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
+    summarize_history: bool = False,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support.
 
@@ -390,6 +404,9 @@ def create_default_async_orchestrator(
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
+        summarize_history: Summarize the oldest half of a long conversation with one more model call
+            when it nears the model's context window, and store the summary in its place (see
+            HistorySummaryHookProvider). Off by default.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -413,6 +430,7 @@ def create_default_async_orchestrator(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        summarize_history=summarize_history,
     )
 
 
@@ -430,6 +448,8 @@ def create_default_orchestrator_with_subagent(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
+    summarize_history: bool = False,
 ) -> BaseOrchestrator:
     """Create a BaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -458,6 +478,9 @@ def create_default_orchestrator_with_subagent(
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
+        summarize_history: Summarize the oldest half of a long conversation with one more model call
+            when it nears the model's context window, and store the summary in its place (see
+            HistorySummaryHookProvider). Off by default.
 
     Returns:
         Configured BaseOrchestrator instance with memory, hooks, and tools
@@ -482,6 +505,7 @@ def create_default_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        summarize_history=summarize_history,
     )
 
 
@@ -507,6 +531,8 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    *,
+    summarize_history: bool = False,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -570,6 +596,9 @@ def create_default_async_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        summarize_history: Summarize the oldest half of a long conversation with one more model call
+            when it nears the model's context window, and store the summary in its place (see
+            HistorySummaryHookProvider). Off by default.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -611,6 +640,7 @@ def create_default_async_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        summarize_history=summarize_history,
     )
 
 
