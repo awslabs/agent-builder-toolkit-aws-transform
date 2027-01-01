@@ -9,7 +9,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 {
   "id": "subagent-progress",
   "title": "What a subagent says while it works becomes worklog rows of its plan step",
-  "pr": 999999,
+  "pr": 178,
   "agent": "progress-",
   "chat_label": "Progress Demo",
   "workspace": "toolkit-pr-e2e",
