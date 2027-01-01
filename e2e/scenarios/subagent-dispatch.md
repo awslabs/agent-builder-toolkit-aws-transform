@@ -9,7 +9,7 @@ simulated builder. Placeholders in `{braces}` are filled by the runner (see `e2e
 {
   "id": "subagent-dispatch",
   "title": "A dispatched plan step is closed with the report of its subagent",
-  "pr": 999999,
+  "pr": 177,
   "agent": "dispatch-",
   "chat_label": "Dispatch Demo",
   "workspace": "toolkit-pr-e2e",
