@@ -12,7 +12,7 @@ container, and content pasted into chat is not a deliverable.
 ## What "delivered" means (overrides any skill's local-file step)
 
 A deliverable exists only once it is an artifact-store upload you have **completed and verified**:
-`complete_artifact_upload` succeeded and `get_artifact_metadata` shows
+the upload reported success and `get_artifact_metadata` shows
 `isS3ObjectPresent.publicBucket` true. Verify each deliverable this way before you answer. A file
 you only wrote locally and text pasted into chat are **not** deliverables, however finished they
 look.
@@ -26,7 +26,7 @@ upload it, say so plainly instead of claiming completion.
 ## Decide visibility BEFORE you upload
 
 The visibility you pass selects which bucket the presigned URL points at, so this is a decision
-you make at the upload-URL call, not afterward:
+you make at the upload call, not afterward:
 
 | Situation | How to upload |
 |---|---|
@@ -45,7 +45,31 @@ should receive is the `CUSTOMER_OUTPUT` + `visibility="EXTERNAL"` row **plus** `
 already uploaded as `INTERNAL` and have since decided to surface. Never plan an internal upload
 followed by a copy when you already know the file is for the user.
 
-## Upload: four calls, none optional
+`upload_file_as_artifact` takes the same values as `category_type`, `file_type` and `visibility`.
+
+## Upload with `upload_file_as_artifact`: one call
+
+When you have this tool, use it and skip the four calls below. Finish writing the file under `/tmp`
+first (`write_file` does that), and give it the name that the user should see:
+
+```
+up = upload_file_as_artifact(
+         file_path="/tmp/out/schema-report.json",
+         category_type="CUSTOMER_OUTPUT",         # see table above
+         file_type="JSON",
+         visibility="EXTERNAL",                   # for anything the user receives
+         plan_step_id=<step id>,
+         label="Schema inspection report",
+         description="Source schema and drift summary")
+```
+
+The tool computes the digest, sends the file and completes the upload. **Check `up["success"]`**:
+a refused path, a missing file and a failed transfer come back as `{"success": false, "error": ...}`.
+Relay a `customer_facing_message` to the user instead of the raw `error`. After a failure, fix the
+cause and make the same call again. Before you cite a customer deliverable, call
+`get_artifact_metadata(up["artifact_id"])` and read `isS3ObjectPresent.publicBucket`.
+
+## Upload without it: four calls, none optional
 
 Steps 1 and 3 work on a local file, so they need a tool that can write the file and compute its
 digest (a code-execution tool, or one your builder added). If you have no such tool, do not guess
@@ -100,7 +124,8 @@ call shows.
 Neither implies the other, so do both for every step deliverable:
 
 ```
-create_artifact_upload_url(..., plan_step_id=<step id>)     # artifact carries the step
+upload_file_as_artifact(..., plan_step_id=<step id>)        # artifact carries the step
+                                                            # (or create_artifact_upload_url)
 create_worklog(plan_step_id=<step id>, artifact_id=<id>)    # step timeline carries the file
 ```
 
@@ -110,13 +135,23 @@ link** in the activity feed the user reads.
 
 ## Download
 
+With `download_artifact_to_file`, one call. It names the file as the artifact's stored name, so use
+a fresh `output_dir` for each artifact, and read the file at the `file_path` it returns:
+
+```
+download_artifact_to_file(artifact_id=..., output_dir="/tmp/in/<artifact id>")
+                                                       # visibility="EXTERNAL" to read a public copy
+```
+
+Without that tool, two calls:
+
 ```
 resp = create_artifact_download_url(artifact_id=...)   # visibility="EXTERNAL" to read a public copy
 download_artifact(s3_presigned_url=..., request_headers=..., artifact_id=...,
                   output_dir=<fresh dir>, file_name=<name from fileMetadata>)
 ```
 
-**Always pass `file_name`** — omit it and the file is written as literally `downloaded_file`,
+**Always pass `file_name` to `download_artifact`** — omit it and the file is written as literally `downloaded_file`,
 losing the extension your parser needs and overwriting the previous one.
 
 A HITL file *field* — a `fileUploadV2` field inside an autoform, or a standalone `FileUploadV2`

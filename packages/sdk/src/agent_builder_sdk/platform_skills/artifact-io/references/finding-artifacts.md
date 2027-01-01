@@ -30,7 +30,8 @@ pass-through reason.
 
 ## Reading back a file the user uploaded
 
-Four steps, in order:
+With `download_artifact_to_file`, do step 1 and then make that one call: it finds the real filename.
+Without it, four steps, in order:
 
 1. **Get the id** from the HITL response, or find it with a `categoryFilter` on the user-side
    category (`HITL_FROM_USER` or `CUSTOMER_INPUT`).

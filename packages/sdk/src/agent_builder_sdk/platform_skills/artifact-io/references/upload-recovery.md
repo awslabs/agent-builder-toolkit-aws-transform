@@ -2,6 +2,11 @@
 
 Read this when an upload or download fails, or when the user cannot get a file you delivered.
 
+## `upload_file_as_artifact` failed
+
+Fix the cause that `error` names and make the same call again: each call gets a new URL and a new
+artifact. Cite only the id of the call that succeeded. The next section is for the four-call upload.
+
 ## The PUT failed or the URL expired
 
 `upload_artifact` returned `{"success": false, ...}` — often a 403 with an expiry or AccessDenied
@@ -38,6 +43,8 @@ the **same artifact id**.
    keeps succeeding even when the public copy is missing.
 
 ## Download failures
+
+`download_artifact_to_file` gets a new URL in each call, so make the same call again.
 
 **`download_artifact` returns** `{"success": false, "status_code": ...}` for transfer failures. A
 403 there usually means the presigned URL expired — re-call `create_artifact_download_url` for a

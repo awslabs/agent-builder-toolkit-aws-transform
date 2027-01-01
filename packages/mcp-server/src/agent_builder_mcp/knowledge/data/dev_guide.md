@@ -3050,6 +3050,21 @@ If you construct your own orchestrator, you can pass `ArtifactDeliveryHookProvid
 
 Your agent automatically has access to AWS Transform tools via MCP integration (AWS Transform MCP).
 
+An agent without a shell can also write files under `/tmp` and move them to and from the artifact
+store. Pass these tools of `agent_builder_sdk.orchestrator_strands.tools.file_tools` in
+`custom_tools`; none is on by default:
+
+| Tool | What it does |
+|---|---|
+| `write_file(path, content, append=False)` | Writes or appends text, at most 256 KiB per call |
+| `upload_file_as_artifact(file_path, category_type, file_type, visibility="INTERNAL", label=None, description=None, plan_step_id=None)` | Uploads a file as a new artifact in one call instead of four (digest, upload URL, PUT, completion) |
+| `download_artifact_to_file(artifact_id, output_dir, visibility="INTERNAL")` | Downloads an artifact in one call, under its stored file name |
+
+They refuse paths outside `/tmp`, `..`, symlinks and the agent's own state (the SDK's default
+folders, the server's `storage_dir`, `~/.aws`). Call `agent_builder_sdk.util.paths.protect(path)` for
+other private files under `/tmp`. Every other file there can be uploaded, so keep no secrets in it.
+The section "Writing and transferring files" of the SDK README has the limits.
+
 ## AWS Transform Agentic API Specification
 
 ### Common Error Responses

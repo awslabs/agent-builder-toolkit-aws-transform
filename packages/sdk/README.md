@@ -205,6 +205,39 @@ server = AgentRuntimeServer(
 - The orchestrator must be async (`AsyncBaseOrchestrator`). A sync orchestrator gets a warning in the log and no greeting.
 - The reply is not sent when another message or a restore request arrives first, when the turn fails or returns no text, or when it takes longer than 60 seconds. A greeting that fails does not stop the agent.
 
+## Writing and transferring files (opt-in)
+
+Three tools for an agent that has no shell. None is on by default; pass the ones you want:
+
+```python
+from agent_builder_sdk.agent_factory import create_default_async_orchestrator_with_subagent
+from agent_builder_sdk.orchestrator_strands.tools.file_tools import (
+    download_artifact_to_file,
+    upload_file_as_artifact,
+    write_file,
+)
+
+orchestrator = create_default_async_orchestrator_with_subagent(
+    mcp_client=mcp_client,
+    storage_dir=storage_dir,
+    system_prompt="Your custom system prompt here",
+    enable_platform_skills=True,  # the artifact-io skill tells the model when to use them
+    custom_tools=[write_file, upload_file_as_artifact, download_artifact_to_file],
+)
+```
+
+| Tool | What it does | Limits |
+|---|---|---|
+| `write_file` | Writes or appends text to a file. | 256 KiB per call; the model writes a long file in sections, in order, also when it makes several calls in one turn. It is a coroutine: `await` it when you call it yourself. A write that fails can leave part of its text. |
+| `upload_file_as_artifact` | Uploads a file as a new artifact. Replaces four model calls: digest, upload URL, PUT, completion. | 5 GiB, the most S3 takes in one PUT. A failed call can leave an artifact without content in the job. |
+| `download_artifact_to_file` | Downloads an artifact to a directory, under its stored file name. | 5 GiB. Replaces a file of the same name. The directory must be on the same file system as `/tmp`. |
+
+**Allowed paths**: absolute paths under `/tmp`. The tools refuse `..`, symlinks (also one that appears while the tool runs), FIFOs and devices, and the agent's own state: the default SDK folders under `/tmp`, the `storage_dir` of `AgentRuntimeServer` and of the conversation repository, and `~/.aws`. If your agent keeps other private files under `/tmp`, call `agent_builder_sdk.util.paths.protect(path)` before it starts.
+
+**What the model can send out**: `upload_file_as_artifact` can send any other file under `/tmp` to the job's artifacts, where the user can see it. Do not keep secrets there. The content is not redacted.
+
+The tools need Linux or macOS. They take the job and the auth token from the environment that the runtime server sets.
+
 ## Closing connections (opt-in)
 
 By default the server keeps HTTP connections alive between requests. If the first request after an idle period fails with a connection error, pass `close_connections=True` to `AgentRuntimeServer` or `StatelessAgentRuntimeServer`. The server then sends `Connection: close` on every response, so each request uses a new connection. A server with `streaming_config` always does this.
