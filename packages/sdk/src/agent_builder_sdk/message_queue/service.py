@@ -123,6 +123,8 @@ class QueueService:
         Raises:
             ValueError: If the queue already holds a request with ``request_id``, whatever its
                 status.
+            NotImplementedError: If ``request_id`` is given and the request queue does not
+                implement ``enqueue_new``.
         """
         request = QueueRequest(
             request_id=request_id or str(uuid.uuid4()),
@@ -143,7 +145,10 @@ class QueueService:
         with bound_contextvars(**{"queue.request.id": request.request_id}):
             logger.info("Submitting request")
             logger.debug(f"Request: {request}")
-            success = await self.request_queue.enqueue(request)
+            if request_id:
+                success = await self.request_queue.enqueue_new(request)
+            else:
+                success = await self.request_queue.enqueue(request)
             if not success:
                 raise RuntimeError(f"Failed to enqueue request {request.request_id}")
 

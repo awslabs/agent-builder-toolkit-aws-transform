@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from agent_builder_sdk.message_queue.interface import (
+    QueueRequest,
     QueueResponse,
     RequestPriority,
     RequestQueue,
@@ -584,6 +585,31 @@ async def test_an_id_that_the_queue_holds_is_refused(service: QueueService, fini
     kept = await service.request_queue.get_request("step-7")
     assert kept is not None and kept.message == "first"
     assert await service.request_queue.size() == (0 if finished else 1)
+
+
+async def test_enqueue_runs_a_request_with_a_known_id_again(service: QueueService) -> None:
+    """Only ``submit_request`` with a ``request_id`` refuses an ID that the queue holds."""
+    queue = service.request_queue
+    await queue.enqueue(QueueRequest(request_id="step-7", message="first"))
+    await queue.dequeue()
+
+    assert await queue.enqueue(QueueRequest(request_id="step-7", message="again")) is True
+
+    again = await queue.dequeue()
+    assert again is not None and again.message == "again"
+
+
+async def test_a_queue_without_enqueue_new_takes_requests_without_an_id(tmp_path: Path) -> None:
+    """``enqueue_new`` is not abstract, so a queue written before it existed stays valid."""
+
+    class OldQueue(LocalRequestQueue):
+        enqueue_new = RequestQueue.enqueue_new
+
+    service = QueueService(request_queue=OldQueue(str(tmp_path)), storage_path=str(tmp_path))
+
+    assert await service.submit_request("run")
+    with pytest.raises(NotImplementedError, match="OldQueue"):
+        await service.submit_request("run", request_id="step-7")
 
 
 async def test_submit_request_carries_reply_expected_in_the_context(service: QueueService) -> None:

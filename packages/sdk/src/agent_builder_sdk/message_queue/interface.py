@@ -185,11 +185,27 @@ class RequestQueue(ABC):
 
         Returns:
             True if request was successfully enqueued, False otherwise
+        """
+        pass
+
+    async def enqueue_new(self, request: QueueRequest) -> bool:
+        """
+        Add a request, unless the queue already holds one with its ID, whatever its status.
+
+        The check and the insert must be one step for other callers. Not abstract: a subclass that
+        implements only the abstract methods stays valid.
+
+        Args:
+            request: The request to add to the queue
+
+        Returns:
+            True if request was successfully enqueued, False otherwise
 
         Raises:
             ValueError: If the queue already holds a request with this ID
+            NotImplementedError: If the queue does not override this method
         """
-        pass
+        raise NotImplementedError(f"{type(self).__name__} does not implement enqueue_new")
 
     @abstractmethod
     async def dequeue(self, timeout: Optional[float] = None) -> Optional[QueueRequest]:

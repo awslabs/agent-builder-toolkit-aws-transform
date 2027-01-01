@@ -146,7 +146,14 @@ class LocalRequestQueue(RequestQueue):
         self._queue_order.sort(key=priority_key)
 
     async def enqueue(self, task: QueueRequest) -> bool:
-        """Add a task to the queue."""
+        """Add a task to the queue. It replaces a task with the same ID."""
+        return await self._enqueue(task, replace=True)
+
+    async def enqueue_new(self, task: QueueRequest) -> bool:
+        """Add a task, unless the queue already holds one with its ID, in one step under the lock."""
+        return await self._enqueue(task, replace=False)
+
+    async def _enqueue(self, task: QueueRequest, replace: bool) -> bool:
         with bound_contextvars(**{"queue.request.id": task.request_id}):
             logger.info("Attempting to enqueue")
             # Obtain exclusive lock
@@ -154,7 +161,7 @@ class LocalRequestQueue(RequestQueue):
                 logger.info("Attempting to load requests from disk")
                 await self._load_from_disk()  # Load existing requests
                 logger.info("Loaded existing requests from disk")
-                if task.request_id in self._requests:
+                if not replace and task.request_id in self._requests:
                     raise ValueError(f"The queue already holds a request {task.request_id}")
                 try:
                     # Add task to memory
