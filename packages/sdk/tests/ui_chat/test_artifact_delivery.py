@@ -152,6 +152,36 @@ def test_crafted_or_non_string_ids_are_not_delivered(artifact_id: Any) -> None:
     assert _delivered_artifacts_in_tool_result(VERIFY, _result(_verified(artifact))) == []
 
 
+STORAGE_KEY = "jobs/j-1/CUSTOMER_OUTPUT/plan (50%)#1.pdf"
+STORAGE_KEY_LINK = (
+    "[Plan](aws-transform://~/artifacts/jobs%2Fj-1%2FCUSTOMER_OUTPUT%2Fplan%20%2850%25%29%231.pdf)"
+)
+
+
+def test_a_verified_storage_key_is_delivered() -> None:
+    artifact = {**_artifact(label="Plan"), "artifactId": STORAGE_KEY}
+    delivered = _delivered_artifacts_in_tool_result(VERIFY, _result(_verified(artifact)))
+    assert delivered == [{"artifact_id": STORAGE_KEY, "title": "Plan"}]
+    assert _append_artifact_deeplinks("Done.", delivered) == f"Done.\n\n{STORAGE_KEY_LINK}"
+
+
+def test_an_unverified_storage_key_is_not_delivered() -> None:
+    artifact = {**_artifact(), "artifactId": STORAGE_KEY}
+    assert _delivered_artifacts_in_tool_result(VERIFY, _result({"artifact": artifact})) == []
+    assert (
+        _delivered_artifacts_in_tool_result(VERIFY, _result(_verified(artifact, public=False)))
+        == []
+    )
+
+
+def test_a_reply_that_links_the_storage_key_is_unchanged() -> None:
+    delivered = [{"artifact_id": STORAGE_KEY, "title": "Plan"}]
+    linked = f"See {STORAGE_KEY_LINK}."
+    assert _append_artifact_deeplinks(linked, delivered) == linked
+    for reply in (f"I wrote {STORAGE_KEY}.", f"See {STORAGE_KEY_LINK.replace('.pdf', '.pdf.bak')}."):
+        assert _append_artifact_deeplinks(reply, delivered) == f"{reply}\n\n{STORAGE_KEY_LINK}"
+
+
 def test_append_adds_a_link_the_reply_lacks() -> None:
     out = _append_artifact_deeplinks("Done.", [{"artifact_id": "art-1", "title": "Report"}])
     assert out == "Done.\n\n[Report](aws-transform://~/artifacts/art-1)"
@@ -378,6 +408,21 @@ def test_only_a_user_turns_reply_is_linked() -> None:
         assert _outside_a_turn("Done.", _Agent(_State(delivered, source=source))) == linked
     for source in (MessageSourceType.SUBAGENT, MessageSourceType.NOTIFICATION, "SUBAGENT"):
         assert _outside_a_turn("Done.", _Agent(_State(delivered, source=source))) == "Done."
+
+
+def test_a_form_reply_is_linked_on_a_notification_turn_only() -> None:
+    delivered = [{"artifact_id": "art-1", "title": "R"}]
+    for source, linked in (
+        (MessageSourceType.NOTIFICATION, True),
+        ("NOTIFICATION", True),
+        (MessageSourceType.USER, True),
+        (MessageSourceType.SUBAGENT, False),
+    ):
+        agent = _Agent(_State(delivered, source=source))
+        reply = contextvars.Context().run(
+            _reply_with_artifact_deeplinks, "Done.", agent, form_reply=True
+        )
+        assert ("artifacts/art-1" in reply) is linked, source
 
 
 def test_the_turns_contextvar_source_outranks_the_shared_state_copy() -> None:

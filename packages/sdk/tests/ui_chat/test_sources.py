@@ -93,6 +93,45 @@ class TestSources:
         with pytest.raises(ValueError, match="artifact_id must be a valid UUID"):
             Sources().add_artifact_source(title="F", artifact_id="bad")
 
+    def test_storage_key_is_url_encoded_in_the_link(self):
+        sources = Sources(workspace_id=WS, job_id=JOB)
+        sources.add_artifact_source(title="Plan", artifact_id="jobs/j-1/plan (50%)#1?.pdf")
+        payload = json.loads(sources.build().split("\n")[1])
+        assert payload[0]["link"] == (
+            f"aws-transform://workspaces/{WS}/jobs/{JOB}"
+            "/artifacts/jobs%2Fj-1%2Fplan%20%2850%25%29%231%3F.pdf"
+        )
+
+    @pytest.mark.parametrize(
+        "artifact_id",
+        [
+            "report.csv",
+            "",
+            "jobs/../report.csv",
+            "../report.csv",
+            "./report.csv",
+            "jobs//report.csv",
+            "/report.csv",
+            "jobs/",
+            "jobs/a\nb.csv",
+            "jobs/a\x7fb.csv",
+            "jobs/a\x85b.csv",
+            "jobs/\ud800.csv",
+            "jobs/" + "\u00e9" * 510,
+        ],
+    )
+    def test_neither_uuid_nor_storage_key_raises(self, artifact_id):
+        with pytest.raises(ValueError, match="artifact_id must be a valid UUID or storage key"):
+            Sources(workspace_id=WS, job_id=JOB).add_artifact_source(
+                title="F", artifact_id=artifact_id
+            )
+
+    def test_longest_storage_key_is_accepted(self):
+        key = "jobs/" + "a" * 1019
+        assert key in Sources(workspace_id=WS, job_id=JOB).add_artifact_source(
+            title="F", artifact_id=key
+        ).build().replace("%2F", "/")
+
     def test_explicit_workspace_and_job(self):
         s = Sources(workspace_id=WS, job_id=JOB)
         s.add_artifact_source(title="File", artifact_id=ART)

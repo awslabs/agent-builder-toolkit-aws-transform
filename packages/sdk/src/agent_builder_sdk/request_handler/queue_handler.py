@@ -23,6 +23,7 @@ from ..constants import (
     DEFAULT_SEND_MESSAGE_DELAYED_TIMEOUT_SECONDS,
     DEFAULT_SEND_MESSAGE_TIMEOUT_SECONDS,
     GUARDRAIL_STOP_REASONS,
+    HITL_SUBMITTED_SENDER,
 )
 from ..custom_types.orchestrator_agent_types import (
     A2AContext,
@@ -363,7 +364,11 @@ class QueueRequestHandler(RequestHandler):
                             logger.debug("Agent result text: %s", extracted_text)
 
                         if getattr(result, "stop_reason", None) not in GUARDRAIL_STOP_REASONS:
-                            extracted_text = _reply_with_artifact_deeplinks(extracted_text, agent)
+                            extracted_text = _reply_with_artifact_deeplinks(
+                                extracted_text,
+                                agent,
+                                form_reply=req_context.sender == HITL_SUBMITTED_SENDER,
+                            )
 
                         await self.store_response(add_missing_surfaces(extracted_text, result))
 

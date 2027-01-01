@@ -21,7 +21,8 @@ class ArtifactDeliveryHookProvider(HookProvider):
 
     ``agent.state`` outlives the turn on a reused agent, so the list is reset at the start of each
     invocation. The queue request handler and the streaming persist hook read it and append
-    deeplinks to the reply of a user turn; without this hook they add nothing.
+    deeplinks to the reply of a user turn or of a submitted HITL task; without this hook they add
+    nothing.
 
     Install it on every orchestrator agent that answers users. The tool-name match is exact
     (``get_artifact_metadata``), so an MCP client mounted with a tool prefix records nothing.

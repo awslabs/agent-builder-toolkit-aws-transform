@@ -13,6 +13,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, TypeGuard
+from urllib.parse import quote
 
 from agent_builder_sdk.orchestrator_strands.conversation.constants import (
     CURRENT_SOURCE_TYPE_KEY,
@@ -21,7 +22,7 @@ from agent_builder_sdk.orchestrator_strands.conversation.constants import (
 from agent_builder_sdk.orchestrator_strands.conversation.repository import (
     conversation_source_type,
 )
-from agent_builder_sdk.ui_chat.deeplinks import Deeplinks
+from agent_builder_sdk.ui_chat.deeplinks import Deeplinks, _is_storage_key
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,9 @@ def _delivered_artifacts_in_tool_result(tool_name: str, result: Any) -> List[Dic
 
 
 def _valid_id(artifact_id: Any) -> TypeGuard[str]:
-    return isinstance(artifact_id, str) and _ARTIFACT_ID.fullmatch(artifact_id) is not None
+    return isinstance(artifact_id, str) and (
+        _ARTIFACT_ID.fullmatch(artifact_id) is not None or _is_storage_key(artifact_id)
+    )
 
 
 def _in_public_bucket(payload: Dict[str, Any]) -> bool:
@@ -99,11 +102,12 @@ def _payloads(result: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _links(reply_text: str, artifact_id: str) -> bool:
     """True when the reply already links the artifact: a Markdown link (not an image, not escaped,
-    not in a code span that starts at the link) whose target ends at the id, or an autolink in angle
-    brackets. A bare ``aws-transform://`` URI is plain text in Markdown, so it does not count."""
-    if artifact_id not in reply_text:
+    not in a code span that starts at the link) whose target ends at the URL-encoded id, or an
+    autolink in angle brackets. A bare ``aws-transform://`` URI is plain text in Markdown, so it does not count."""
+    segment = quote(artifact_id, safe="")
+    if segment not in reply_text:
         return False
-    url = rf"aws-transform://[^\s()<>\[\]]*artifacts/{re.escape(artifact_id)}"
+    url = rf"aws-transform://[^\s()<>\[\]]*artifacts/{re.escape(segment)}"
     title = r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?"
     pattern = rf"(?<![!\\`])\[[^\[\]]*\]\(\s*<?{url}>?{title}\s*\)|<{url}>"
     return re.search(pattern, reply_text) is not None
@@ -148,9 +152,10 @@ def _append_artifact_deeplinks(reply_text: str, delivered: List[Any]) -> str:
     return f"{reply_text}\n\n{block}"
 
 
-def _reply_with_artifact_deeplinks(reply_text: str, agent: Any) -> str:
+def _reply_with_artifact_deeplinks(reply_text: str, agent: Any, form_reply: bool = False) -> str:
     """The reply with deeplinks for the artifacts recorded on ``agent.state``, for a turn the user
-    sent; a reply to a subagent or a notification is read by a machine and goes out unchanged.
+    sent or, with ``form_reply``, the notification turn that a HITL form the user submitted starts;
+    a reply to a subagent or another notification is read by a machine and goes out unchanged.
 
     The turn's source is the ``conversation_source_type`` ContextVar, which the orchestrator sets
     per turn. The ``agent.state`` copy serves a caller outside the turn's context, such as the queue
@@ -165,7 +170,10 @@ def _reply_with_artifact_deeplinks(reply_text: str, agent: Any) -> str:
         source = conversation_source_type.get(None)
         if source is None:
             source = state.get(CURRENT_SOURCE_TYPE_KEY)
-        if source is not None and source != MessageSourceType.USER:
+        for_user = source in (None, MessageSourceType.USER) or (
+            form_reply and source == MessageSourceType.NOTIFICATION
+        )
+        if not for_user:
             return reply_text
         delivered = state.get(_DELIVERED_ARTIFACTS_STATE_KEY)
         if not isinstance(delivered, list) or not delivered:

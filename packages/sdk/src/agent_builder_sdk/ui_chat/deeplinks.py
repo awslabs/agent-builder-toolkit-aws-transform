@@ -21,8 +21,25 @@ Dynamic Deeplinks (aws-transform://~/):
 
 """
 
+import re
 from enum import Enum
 from typing import overload
+from urllib.parse import quote
+
+_MAX_STORAGE_KEY_BYTES = 1024
+_CONTROL_OR_SURROGATE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def _is_storage_key(artifact_id: str) -> bool:
+    """Whether the artifact ID is an S3 object key with a folder, such as ``a/b/report.pdf``,
+    with no empty, ``.`` or ``..`` path segment."""
+    segments = artifact_id.split("/")
+    return (
+        len(segments) > 1
+        and not {"", ".", ".."} & set(segments)
+        and not _CONTROL_OR_SURROGATE.search(artifact_id)
+        and len(artifact_id.encode()) <= _MAX_STORAGE_KEY_BYTES
+    )
 
 
 class SegmentName(Enum):
@@ -339,11 +356,12 @@ class Deeplinks:
         Generate a deeplink to navigate to a specific artifact.
 
         The final ``artifacts/<...>`` segment is the artifact ID: AWS Transform chat looks the
-        artifact up by it, so a link built from a file name or a label does not open.
+        artifact up by it, so a link built from a file name or a label does not open. An ID that
+        is a storage key (``a/b/report.pdf``) is URL-encoded into that one segment.
 
         Args:
             display_text: Text to display in markdown link
-            artifact_id: The artifact's ``artifactId``
+            artifact_id: The artifact's ``artifactId``, not URL-encoded
             job_id: Optional job ID. Required if workspace_id is provided.
             workspace_id: Optional workspace ID. If provided (with job_id), creates static deeplink.
                          If None, creates dynamic deeplink using current context.
@@ -364,6 +382,8 @@ class Deeplinks:
             '[View Report](aws-transform://~/jobs/job-67890/artifacts/a1b2c3d4)'
             >>> Deeplinks.artifact("View Report", artifact_id="a1b2c3d4")
             '[View Report](aws-transform://~/artifacts/a1b2c3d4)'
+            >>> Deeplinks.artifact("View Report", artifact_id="jobs/j-1/my report.pdf")
+            '[View Report](aws-transform://~/artifacts/jobs%2Fj-1%2Fmy%20report.pdf)'
         """
         if artifact_name is not None:
             if artifact_id is not None:
@@ -371,6 +391,7 @@ class Deeplinks:
             artifact_id = artifact_name
         if artifact_id is None:
             raise TypeError("Deeplinks.artifact() missing required argument: 'artifact_id'")
+        artifact_id = quote(artifact_id, safe="")
         Deeplinks._validate_workspace_job_dependency(workspace_id, job_id)
 
         if workspace_id is not None and job_id is not None:
