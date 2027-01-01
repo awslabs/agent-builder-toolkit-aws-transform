@@ -154,6 +154,8 @@ if __name__ == "__main__":
 By default an orchestrator serves one turn at a time through a buffered queue, and `message/stream` is rejected. Pass a `StreamingConfig` to stream turns live over SSE (reasoning, tool calls and text) and to serve many users of the same job concurrently:
 
 ```python
+import os
+
 from agent_builder_sdk.streaming.config import StreamingConfig
 
 server = AgentRuntimeServer(
@@ -167,6 +169,8 @@ server = AgentRuntimeServer(
         agent_idle_ttl_seconds=30 * 60,  # optional; evict idle per-user agents
         emit_reasoning=True,             # optional; stream and persist reasoning (default True)
         emit_tool_calls=True,            # optional; stream and persist tool calls (default True)
+        # optional; total budget of one turn in seconds (default 540), here from your own variable
+        turn_timeout_seconds=float(os.environ.get("TURN_TIMEOUT_SECONDS", "540")),
     ),
 )
 ```
@@ -174,6 +178,8 @@ server = AgentRuntimeServer(
 The `simple_cli_agent_core.py` entry point exposes the same option as `--concurrent-streaming` (plus `--emit-reasoning/--no-emit-reasoning` and `--emit-tool-calls/--no-emit-tool-calls`). AWS Transform only streams to agents whose agent card declares `capabilities.streaming: true`.
 
 **How it works**: Strands runs one invocation at a time per `Agent`, so the server keeps a `StreamingAgentPool` with one agent per source (a user, or another agent that streams to yours). Agents are built on first use and evicted after `agent_idle_ttl_seconds`. Your factory runs once per source, so each pooled agent builds its own model client. The MCP client, the conversation repository and the `MemoryManager` stay shared, so a user's buffered and streamed turns see the same job history. A synchronous factory runs on a dedicated worker thread, one build at a time, so building a new user's agent does not stall live streams; it has no running event loop there. Each streamed final response is persisted back to the chat.
+
+**Long silent tools**: a tool that runs for minutes sends nothing on the stream, so an idle timeout between the agent and the client can cut it. With `StreamingConfig(keepalive_seconds=30)`, the stream sends an AG-UI `CUSTOM` event named `keepalive` (value `{}`) after 30 seconds without a frame. It is off by default. Choose a number below the shortest idle timeout on the way, and first check that your client ignores a `CUSTOM` name that it does not know. The event is not stored in the chat and does not extend `turn_timeout_seconds`. It is sent on an orchestrator's stream, not on a subagent's.
 
 **Concurrency contract**: with streaming on, several users' turns run concurrently on one event loop. Tools and hooks must not keep per-request state in module-level or class-level mutable globals; use a `contextvars.ContextVar` or the per-request `ToolContext` / `invocation_state` instead.
 

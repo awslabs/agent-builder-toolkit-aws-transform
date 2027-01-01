@@ -4349,6 +4349,15 @@
     "description": "Parameters:\n  agui_event: BaseModel (required)\n  state: StreamState (required)"
   },
   {
+    "name": "to_a2a_keepalive_frames",
+    "kind": "function",
+    "file": "agent_builder_sdk/streaming/a2a_agui_adapter.py",
+    "module": "agent_builder_sdk.streaming.a2a_agui_adapter",
+    "docstring": "Build the frames of one keepalive: an AG-UI ``CUSTOM`` event named ``keepalive``.\n\nIt is an event and not an SSE comment because a hop that reads the stream as frames and sends\nthem on (``sse_reader`` reads it that way) drops comments, so the timers after it would still\nsee silence. Opens the run first when no frame was sent yet; an open block stays open.",
+    "signature": "to_a2a_keepalive_frames(state: StreamState) -> List[Dict[str, Any]]",
+    "description": "Parameters:\n  state: StreamState (required)"
+  },
+  {
     "name": "to_wire",
     "kind": "function",
     "file": "agent_builder_sdk/streaming/a2a_agui_adapter.py",
@@ -4452,9 +4461,18 @@
     "kind": "class",
     "file": "agent_builder_sdk/streaming/config.py",
     "module": "agent_builder_sdk.streaming.config",
-    "docstring": "Configures the agent's streaming (message/stream) path.\n\nPassing a ``StreamingConfig`` to the server IS the opt-in to streaming — there is no\nseparate enable flag. Absent (``None``) the server does not serve message/stream and\nbehaves exactly as before; present, the streaming path is stood up with these settings.\n\nFields:\n- ``agent_idle_ttl_seconds`` — evict a per-source streaming agent that hasn't streamed in\n  this long (default 30 min), lazily on the next streaming turn, so a long-lived session\n  serving many distinct sources stays memory-bounded. Nothing durable is lost: history and\n  memory live in the shared stores and the agent is rebuilt on the next turn.\n- ``emit_reasoning`` / ``emit_tool_calls`` — whether to emit that event category. Both\n  default on; turning one off applies to BOTH the live stream and persistence, so a\n  category turned off does not reappear on refresh. The run lifecycle (RUN_STARTED /\n  RUN_FINISHED / RUN_ERROR) and the assistant's text (narration + final answer) are always\n  emitted — there is no toggle to suppress the answer itself.\n- ``turn_timeout_seconds`` — server-side total budget for one streaming turn (wall-clock from\n  turn start). If the turn produces no terminal within this window (e.g. a hung MCP tool), the\n  stream is closed with a clean terminal RUN_ERROR instead of hanging. The same budget also\n  bounds a sub-agent's own streaming turn (see ``base_subagent``), which is the stream the\n  ``send_message_to_subagent_and_relay`` tool consumes — so a sub-agent's turn stays capped even\n  when relayed. This is one of only two true total-cap timeouts in the whole streaming path; the\n  other is the client's own stream cap. Every intermediate platform hop has only an *idle*\n  timeout (max gap between frames), not a total cap on the streaming connection, so none of\n  them severs a healthy long stream.",
+    "docstring": "Configures the agent's streaming (message/stream) path.\n\nPassing a ``StreamingConfig`` to the server IS the opt-in to streaming — there is no\nseparate enable flag. Absent (``None``) the server does not serve message/stream and\nbehaves exactly as before; present, the streaming path is stood up with these settings.\n\nFields:\n- ``agent_idle_ttl_seconds`` — evict a per-source streaming agent that hasn't streamed in\n  this long (default 30 min), lazily on the next streaming turn, so a long-lived session\n  serving many distinct sources stays memory-bounded. Nothing durable is lost: history and\n  memory live in the shared stores and the agent is rebuilt on the next turn.\n- ``emit_reasoning`` / ``emit_tool_calls`` — whether to emit that event category. Both\n  default on; turning one off applies to BOTH the live stream and persistence, so a\n  category turned off does not reappear on refresh. The run lifecycle (RUN_STARTED /\n  RUN_FINISHED / RUN_ERROR) and the assistant's text (narration + final answer) are always\n  emitted — there is no toggle to suppress the answer itself.\n- ``turn_timeout_seconds`` — server-side total budget for one streaming turn (wall-clock from\n  turn start). If the turn produces no terminal within this window (e.g. a hung MCP tool), the\n  stream is closed with a clean terminal RUN_ERROR instead of hanging. The same budget also\n  bounds a sub-agent's own streaming turn (see ``base_subagent``), which is the stream the\n  ``send_message_to_subagent_and_relay`` tool consumes — so a sub-agent's turn stays capped even\n  when relayed. This is one of only two true total-cap timeouts in the whole streaming path; the\n  other is the client's own stream cap. Every intermediate platform hop has only an *idle*\n  timeout (max gap between frames), not a total cap on the streaming connection, so none of\n  them severs a healthy long stream.\n- ``keepalive_seconds`` — after this many seconds without a frame, an orchestrator's stream\n  sends an AG-UI ``CUSTOM`` event named ``keepalive``, so that an idle timeout on the way does\n  not cut a turn whose tool runs for minutes. It is not persisted and does not extend\n  ``turn_timeout_seconds``. ``None`` (the default) sends none.",
     "signature": "StreamingConfig()",
     "description": ""
+  },
+  {
+    "name": "with_keepalive",
+    "kind": "function",
+    "file": "agent_builder_sdk/streaming/keepalive.py",
+    "module": "agent_builder_sdk.streaming.keepalive",
+    "docstring": "Yield ``frames``, and ``keepalive()`` each time ``interval`` seconds pass without a frame.\n\nA generator cannot yield while it waits, so ``frames`` runs in a task of its own, with a copy of\nthe caller's context. It makes a frame only when the caller asks for one. An error of ``frames``\nis raised here. When the caller stops early, by a cancel or a close, ``frames`` is cancelled and\nhas ended before this generator returns.",
+    "signature": "async with_keepalive(frames: AsyncGenerator[T, None], interval: float, keepalive: Callable[[], Iterable[T]]) -> AsyncGenerator[T, None]",
+    "description": "Parameters:\n  frames: AsyncGenerator[T, None] (required)\n  interval: float (required)\n  keepalive: Callable[[], Iterable[T]] (required)"
   },
   {
     "name": "RawStreamState",

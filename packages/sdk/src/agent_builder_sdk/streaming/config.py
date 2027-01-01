@@ -3,6 +3,7 @@
 """Config for the agent's streaming behavior."""
 
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -32,12 +33,21 @@ class StreamingConfig:
       other is the client's own stream cap. Every intermediate platform hop has only an *idle*
       timeout (max gap between frames), not a total cap on the streaming connection, so none of
       them severs a healthy long stream.
+    - ``keepalive_seconds`` — after this many seconds without a frame, an orchestrator's stream
+      sends an AG-UI ``CUSTOM`` event named ``keepalive``, so that an idle timeout on the way does
+      not cut a turn whose tool runs for minutes. It is not persisted and does not extend
+      ``turn_timeout_seconds``. ``None`` (the default) sends none.
     """
 
     agent_idle_ttl_seconds: float = 30 * 60
     emit_reasoning: bool = True
     emit_tool_calls: bool = True
     turn_timeout_seconds: float = 9 * 60
+    keepalive_seconds: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.keepalive_seconds is not None and not self.keepalive_seconds > 0:
+            raise ValueError(f"keepalive_seconds must be positive, got {self.keepalive_seconds}")
 
 
 DEFAULT_STREAMING_CONFIG = StreamingConfig()

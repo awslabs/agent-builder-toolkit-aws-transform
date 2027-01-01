@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional
 
 from ag_ui.core import (
     BaseEvent,
+    CustomEvent,
     ReasoningMessageContentEvent,
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
@@ -611,6 +612,19 @@ def to_a2a_frames(agui_event: BaseModel, state: StreamState) -> List[Dict[str, A
     message_id = wire.get("messageId", task_id)
     msg = _agui_data_message(wire, message_id, task_id, ctx)
     return [status_update(task_id, ctx, STATE_WORKING, final=False, message=msg)]
+
+
+def to_a2a_keepalive_frames(state: StreamState) -> List[Dict[str, Any]]:
+    """Build the frames of one keepalive: an AG-UI ``CUSTOM`` event named ``keepalive``.
+
+    It is an event and not an SSE comment because a hop that reads the stream as frames and sends
+    them on (``sse_reader`` reads it that way) drops comments, so the timers after it would still
+    see silence. Opens the run first when no frame was sent yet; an open block stays open.
+    """
+    events: List[BaseEvent] = []
+    _start_run_if_needed(state, events)
+    events.append(CustomEvent(name="keepalive", value={}))
+    return [frame for event in events for frame in to_a2a_frames(event, state)]
 
 
 def to_a2a_error_frames(message: str, state: StreamState) -> List[Dict[str, Any]]:

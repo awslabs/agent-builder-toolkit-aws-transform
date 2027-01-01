@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for StreamingConfig defaults."""
 
+import pytest
+
 from agent_builder_sdk.streaming import DEFAULT_STREAMING_CONFIG, StreamingConfig
 
 
@@ -30,8 +32,16 @@ def test_idle_ttl_configurable():
 def test_frozen():
     import dataclasses
 
-    import pytest
-
     cfg = StreamingConfig()
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.emit_reasoning = False  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("seconds", [0, -1, float("nan")])
+def test_keepalive_must_be_positive(seconds):
+    with pytest.raises(ValueError, match="keepalive_seconds must be positive"):
+        StreamingConfig(keepalive_seconds=seconds)
+
+
+def test_keepalive_is_off_by_default():
+    assert StreamingConfig().keepalive_seconds is None
