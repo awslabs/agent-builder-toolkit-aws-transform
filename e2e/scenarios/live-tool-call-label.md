@@ -16,18 +16,21 @@ filled by the runner (see `e2e/README.md`).
   "workspace": "toolkit-pr-e2e",
   "job": "Running-Import-Demo",
   "chat": {
-    "ask-import": {
-      "has": ["still running in another turn"],
-      "lacks": ["did not complete"]
+    "history-check": {
+      "has": ["run_import result: status success, still running yes, did not complete no"]
     }
+  },
+  "logs": {
+    "has": ["run_import result: status success, still running yes, did not complete no"]
   }
 }
 ```
 
 **Limit:** no platform notification is sent in this run. The agent's own tool starts the
 notification turn, with the SDK's orchestrator and the real model, on the conversation repository
-that the chat uses. The SDK writes the quoted text into the history that the model reads. On the
-base commit the same place says that the tool did not complete.
+that the chat uses. The result line comes from a tool that reads the messages that the model reads, so
+it does not show what the model makes of them. On the base commit the line is "run_import result:
+status error, still running no, did not complete yes".
 
 ## 1. Install the toolkit from the pull request
 
@@ -62,8 +65,8 @@ installed SDK source in /kiro/.venv, including its conversation repository
 (orchestrator_strands/conversation).
 
 Goal: in an AWS Transform job chat, the user starts a long import that runs in a turn of its own,
-like the turn for a platform notification. While it runs, the user asks what the history says about
-it.
+like the turn for a platform notification. While it runs, a tool reports what the model of the user's
+turn reads about it.
 
 Fixed choices:
 - One FileMultiSourceConversationRepository on the storage_dir that the server gives the agent
@@ -74,16 +77,25 @@ Fixed choices:
 - The import orchestrator has one custom tool, run_import, async and with no arguments. It sets an
   asyncio.Event, sleeps for 1800 seconds and returns "imported 120 files". Its system prompt says:
   when a form is submitted, call run_import once.
-- The chat orchestrator, which the agent factory returns, has one custom tool, start_import, async
-  and with no arguments. It starts an asyncio task and keeps a reference to it. The task calls the
-  import orchestrator's process_message_async with a ProcessMessageRequest: the text "The user
+- The chat orchestrator, which the agent factory returns, has two custom tools, start_import and
+  history_check. start_import is async and has no arguments. It starts an asyncio task and keeps a
+  reference to it. The task calls the import orchestrator's process_message_async with a ProcessMessageRequest: the text "The user
   submitted the upload form." and a ConversationContext with user_id=None, agent_instance_id=None
   and an A2AContext with a new context_id. With neither ID the SDK runs it as a notification turn.
   The tool waits at most 90 seconds for the event and returns "import started", or raises an error.
+- history_check is a strands tool with @tool(context=True) that takes only tool_context. It calls a
+  function history_line(messages) with tool_context.agent.messages, which are the messages that the
+  model reads, logs the returned line at INFO with a module logger from logging.getLogger(__name__),
+  and returns it. history_line finds the toolUse block named run_import and the toolResult block with
+  the same toolUseId, and returns one line in this form:
+  run_import result: status <status>, still running <yes or no>, did not complete <yes or no>
+  <status> is the status of the toolResult. Each word is yes when the text of the toolResult holds
+  "still running" or "did not complete", and no when it does not. When there is no such block,
+  history_line raises an error.
 - The chat orchestrator's system prompt says: when the user asks to start the import, call
-  start_import once and say that it started. When the user asks what the history says about
-  run_import, call no tool: find the result of the run_import call in the conversation history and
-  quote its text word for word, or say that there is none. Never make up a result.
+  start_import once and say that it started. When the user asks for the history check, call
+  history_check and reply with the line it returns, unchanged. Never make up a result; if a tool
+  fails, show its error.
 - Write nothing to the repository or its files yourself, and do not change the SDK.
 - The entrypoint calls the SDK's configure_logging() first, then runs AgentRuntimeServer with
   delayed_timeout=3600.
@@ -100,14 +112,14 @@ orchestrator's tool list. Give the import orchestrator a small strands Model sub
 its model, which asks for run_import. Call start_import directly with /kiro/.venv/bin/python. Then
 set conversation_source_type to MessageSourceType.USER and conversation_source_id to "local-user"
 (agent_builder_sdk.orchestrator_strands.conversation), print the role and the content blocks of
-each message that the repository's get_conversation_history_for_agent returns, and cancel the task.
-Show me the output. Do not build or deploy yet.
+each message that the repository's get_conversation_history_for_agent returns, print what history_line
+returns for these messages, and cancel the task. Show me the output. Do not build or deploy yet.
 ```
 
-Expected: the tool list holds `start_import`. The history holds the form message, the `run_import`
-call, a user message with the result of that call, and an assistant placeholder text. At the PR
-commit the result says that the call is still running in another turn; on the base commit it has the
-status `error` and says that the tool did not complete.
+Expected: the tool list holds `start_import` and `history_check`. The history holds the form message,
+the `run_import` call, a user message with the result of that call, and an assistant placeholder text.
+At the PR commit the line is the one in the feature check; on the base commit it is "run_import
+result: status error, still running no, did not complete yes".
 
 ## 3. Build the image and deploy it
 
@@ -186,12 +198,12 @@ Start the import.
 
 Expected: the agent says that the import started.
 
-```web ask-import
-What does the history say about run_import? Quote the text of its result word for word.
+```web history-check
+Run the history check and show me its result line.
 ```
 
-Expected (`chat` check): the reply quotes the SDK's text, which says that the call still runs and
-that another turn will get its result.
+Expected (`chat` check): the line says that the result of the call is no error, that the call still
+runs, and that it is not reported as stopped. Then the `logs` check: the agent's log has the same line.
 
 ## 6. Clean up
 
