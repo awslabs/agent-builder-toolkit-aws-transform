@@ -1023,6 +1023,7 @@ def test_factory_keeps_its_positional_parameter_order(name):
     assert params[: len(_V1_POSITIONAL[name])] == _V1_POSITIONAL[name]
     assert params[-2:] == ["enable_transient_retry", "enable_output_limit_recovery"]
     assert parameters["enable_transient_retry"].default is True
+    assert parameters["enable_output_limit_recovery"].kind is inspect.Parameter.KEYWORD_ONLY
 
 
 @pytest.mark.parametrize(

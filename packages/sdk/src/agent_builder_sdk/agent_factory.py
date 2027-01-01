@@ -303,6 +303,7 @@ def create_default_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
     enable_output_limit_recovery: bool = True,
 ) -> BaseOrchestrator:
     """
@@ -378,6 +379,7 @@ def create_default_async_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
     enable_output_limit_recovery: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support.
@@ -448,6 +450,7 @@ def create_default_orchestrator_with_subagent(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    *,
     enable_output_limit_recovery: bool = True,
 ) -> BaseOrchestrator:
     """Create a BaseOrchestrator instance with full memory and conversation support and subagent tools.
@@ -531,6 +534,7 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    *,
     enable_output_limit_recovery: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
