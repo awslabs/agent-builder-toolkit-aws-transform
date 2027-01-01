@@ -10,7 +10,7 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
 {
   "id": "model-profile-by-region",
   "title": "An agent that names no model answers on the inference profile of its Region",
-  "pr": 999999,
+  "pr": 165,
   "agent": "profile-",
   "chat_label": "Model Profile Demo",
   "workspace": "toolkit-pr-e2e",
