@@ -10,7 +10,7 @@ factory got. Every prompt below is typed verbatim by the simulated builder. Plac
 {
   "id": "locale-to-factory",
   "title": "The user's language reaches the agent factory",
-  "pr": 999999,
+  "pr": 161,
   "agent": "locale-",
   "chat_label": "Locale Demo",
   "workspace": "toolkit-pr-e2e",
