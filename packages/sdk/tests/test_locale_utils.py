@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for locale utilities."""
 
+import pytest
+
 from agent_builder_sdk.locale_utils import get_locale_instruction
 
 
@@ -44,6 +46,18 @@ class TestGetLocaleInstruction:
 
     def test_unknown_locale_returns_empty(self):
         assert get_locale_instruction("th") == ""
+
+    @pytest.mark.parametrize(
+        ("locale", "language"),
+        [("ja-JP", "Japanese"), ("de-AT", "German"), ("es-MX", "Spanish"), ("tr", "Turkish")],
+    )
+    def test_region_falls_back_to_the_language(self, locale: str, language: str) -> None:
+        assert f" in {language}." in get_locale_instruction(locale)
+
+    @pytest.mark.parametrize("locale", ["zh", "zh-HK", "pt", "pt-PT", "th-TH"])
+    def test_ambiguous_or_unknown_code_returns_empty(self, locale: str) -> None:
+        """Simplified or Traditional, Brazilian or European: the SDK does not guess."""
+        assert get_locale_instruction(locale) == ""
 
     def test_english_variant_returns_empty(self):
         assert get_locale_instruction("en-US") == ""

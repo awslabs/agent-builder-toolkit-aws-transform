@@ -68,7 +68,8 @@ class StatelessAgentRuntimeServer(BaseServer):
 
         Args:
             agent_factory: Factory function for creating custom agents (required). A sync factory runs
-                in a worker thread, so ``asyncio.get_running_loop()`` fails in it.
+                in a worker thread, so ``asyncio.get_running_loop()`` fails in it. A factory that
+                names a ``locale`` parameter gets the user's locale, when the platform sent one.
             host: Server host address
             port: Server port
             binary_location: Path to the MCP binary for tool integration
@@ -226,16 +227,22 @@ class StatelessAgentRuntimeServer(BaseServer):
                 "agent_instance_id": self.context.agent_instance_id,
             }
 
+            locale_params = self._locale_params(self.agent_factory)
+
             # In a worker thread: a slow factory on the event loop would stall /ping.
             if accepts_kwargs(self.agent_factory):
                 # If agent_factory has **kwargs, pass all parameters
                 self.agent = await asyncio.to_thread(
-                    self.agent_factory, mcp_client, self.storage_dir, **agent_params
+                    self.agent_factory,
+                    mcp_client,
+                    self.storage_dir,
+                    **agent_params,
+                    **locale_params,
                 )
             else:
                 # Fall back to original signature for backward compatibility
                 self.agent = await asyncio.to_thread(
-                    self.agent_factory, mcp_client, self.storage_dir
+                    self.agent_factory, mcp_client, self.storage_dir, **locale_params
                 )
 
             # Auto-transition job from ASSESSING to EXECUTING if enabled
