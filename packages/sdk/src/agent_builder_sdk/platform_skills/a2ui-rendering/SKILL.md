@@ -241,7 +241,10 @@ Use an editable `Table` column when every row needs the same `Select` or `Input`
           ]
         }
       }
-    ]
+    ],
+    "nextButtonText": "Next",
+    "previousButtonText": "Back",
+    "submitButtonText": "Submit"
   },
   "data_model": {
     "ui": { "migrationTargetsStep": 0 },
@@ -266,6 +269,8 @@ The submission holds `{"sizeByServer": {"s-1": "m7g.large", "s-2": "r7g.xlarge"}
   is true does not block the submission.
 - Bind each `activeStep` to its own path outside `/form`, with the initial value `0`. With a
   literal, or with none, a submission checks every step and not only the visible one.
+- Set `nextButtonText`, `previousButtonText` and `submitButtonText`: a button without its text shows
+  empty.
 - Next checks the `FormField` checks of the visible step; Back checks nothing. So put
   a table with a `required` editor in the last step, or give every row a value. The last step has a
   built-in Submit that dispatches `atx:submit`, so add no `SubmitButton`. In a side panel it

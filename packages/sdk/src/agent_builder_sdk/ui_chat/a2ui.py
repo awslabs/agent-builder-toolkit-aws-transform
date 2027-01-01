@@ -61,6 +61,8 @@ CATALOG_PATH = (
 # Array props whose items point at a component subtree through `contentId`.
 _ITEM_CONTENT_PROPS = {"tabs", "steps"}
 _ARRAY_TYPES = ("array", "DynamicValue", "DataBinding")
+# Components that draw the buttons of a form.
+_FORM_BUTTONS = ("MultiStepForm", "SubmitButton")
 # The keys of a nested list in a catalog key list, e.g. "[{header?: string, field: string}]".
 _NESTED_KEYS = re.compile(r"(\w+\??): *([^,}]+)")
 _MISSING = object()
@@ -141,6 +143,12 @@ def flatten(component_tree: dict) -> list[dict]:
         for key, value in node.items():
             if key != "id":
                 out[key] = value if _is_data(props.get(key, {}), value) else convert(key, value)
+        # The web app shows a form button that has no text as an empty button, also when the catalog has a default.
+        # A cancel button without text gets none, because the default of a SubmitButton is "Submit".
+        if node.get("component") in _FORM_BUTTONS and not str(out.get("action")).startswith("atx:cancel"):
+            for key, spec in props.items():
+                if spec.get("type") == "DynamicString" and "default" in spec and out.get(key) in (None, ""):
+                    out[key] = spec["default"]
         return cid
 
     def child(node: dict) -> str:

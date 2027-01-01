@@ -17,8 +17,9 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
   "job": "Sizing-Form-Demo",
   "chat": {
     "imported-servers": {"lacks": ["\"valueMap\"", "has no key 'editor'"]},
-    "current-servers": {"has": ["\"component\": \"MultiStepForm\"", "\"valueMap\": {\"path\": \"/form/"],
-                        "lacks": ["Error: fix all of these", "has no key 'editor'"]}
+    "current-servers": {"has": ["\"component\": \"MultiStepForm\"", "\"valueMap\": {\"path\": \"/form/",
+                                "\"nextButtonText\": \""],
+                        "lacks": ["Error: fix all of these", "has no key 'editor'", "\"nextButtonText\": \"\""]}
   },
   "logs": {"has": ["needs a unique text or number in every row"]}
 }
@@ -32,7 +33,8 @@ editable column: no row key is checked and no block holds a `valueMap`, so both 
 
 **Limit:** no check can fill in the form, because the web app draws a surface in a frame of its own
 and `chat` reads only the text of the job chat. So the form goes last, and the screenshot of the job
-chat at the end of the run shows it. Look at it: each of the two rows must have a dropdown.
+chat at the end of the run shows it. Look at it: each of the two rows must have a dropdown, and the
+button under the table must have a text.
 
 ## 1. Install the toolkit from the pull request
 
@@ -219,8 +221,9 @@ Now show me the sizing form for the current servers.
 
 Expected (`chat` check): the agent's message holds one `atx-a2ui` block (createSurface,
 updateComponents, updateDataModel; catalog `atx-hitl/v1`) with a `MultiStepForm` and a `Table` whose
-Target size column is editable, and no error. On the page, and in the screenshot at the end of the
-run: a table with web-01 and db-01, a dropdown in each row, and a Next button.
+Target size column is editable, a text for the Next button, and no error. On the page, and in the
+screenshot at the end of the run: a table with web-01 and db-01, a dropdown in each row, and a Next
+button with its text.
 
 ## 7. Clean up
 

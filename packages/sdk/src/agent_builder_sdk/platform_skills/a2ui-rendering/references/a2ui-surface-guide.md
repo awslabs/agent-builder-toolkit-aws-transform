@@ -586,12 +586,16 @@ and fields, or replaces the surface with a confirmation view.
   "steps": [
     { "id": "details", "contentId": "details-step" },
     { "id": "review", "contentId": "review-step" }
-  ]
+  ],
+  "nextButtonText": "Next",
+  "previousButtonText": "Back",
+  "submitButtonText": "Submit"
 }
 ```
 
 - Initialize `/ui/connectorWizardStep` to `0`. Use a path outside `/form`, which holds the values to submit, and another path for each `MultiStepForm`, or they change steps together.
 - Next validates the `FormField` checks of the visible step; Back does not validate. So put a table with a `required` editor in the last step, or give every row a value. A submission also validates only the visible step when `activeStep` is bound. When `activeStep` is a literal, is left out, or does not name a valid step, it validates every step.
+- Set all three button texts: a button without its text shows empty. `render_a2ui_surface` adds a text that you leave out.
 - The last step has a built-in Submit that dispatches `atx:submit`; do not add a `SubmitButton`. Inside `SidePanelContent` it leaves the panel open.
 
 ### Progress Display

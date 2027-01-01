@@ -345,6 +345,18 @@ def test_a_multi_step_form_step_needs_an_id_when_it_names_its_content():
     assert a2ui.validate(flat, {}) == ["root: MultiStepForm.steps[0] is missing 'id'"]
 
 
+@pytest.mark.parametrize("left_out", [{}, {"nextButtonText": None, "previousButtonText": ""}])
+def test_a_button_gets_the_default_text_that_the_agent_leaves_out(left_out):
+    # The web app shows a button without its text as an empty button.
+    form = {"component": "MultiStepForm", "submitButtonText": "Send", "steps": [{"content": BOX}], **left_out}
+    root = build_a2ui_messages("s", form)[1]["updateComponents"]["components"][0]
+    assert (root["nextButtonText"], root["previousButtonText"], root["submitButtonText"]) == ("Next", "Back", "Send")
+    assert flatten({"component": "SubmitButton"}) == [{"id": "root", "component": "SubmitButton", "children": "Submit"}]
+    assert "children" not in flatten({"component": "SubmitButton", "action": "atx:cancelSubmit"})[0]
+    copy = {"component": "CopyToClipboard", "textToCopy": "x", "copyButtonText": ""}
+    assert flatten(copy) == [{"id": "root", **copy}]  # only form buttons get a text
+
+
 def test_the_editable_table_example_of_the_skill_renders():
     text = (a2ui.CATALOG_PATH.parents[1] / "SKILL.md").read_text(encoding="utf-8")
     examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", text, re.S) if '"valueMap"' in body]
