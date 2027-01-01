@@ -10,7 +10,7 @@ below is typed verbatim by the simulated builder. Placeholders in `{braces}` are
 {
   "id": "one-turn-per-conversation",
   "title": "One turn at a time for each user",
-  "pr": 999999,
+  "pr": 176,
   "agent": "oneturn-",
   "chat_label": "One Turn Demo",
   "workspace": "toolkit-pr-e2e",
