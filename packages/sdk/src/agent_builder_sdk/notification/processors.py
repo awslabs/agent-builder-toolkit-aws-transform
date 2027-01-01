@@ -34,6 +34,7 @@ from agent_builder_sdk.agentic_framework.agent_lifecycle import (
     shutdown_subagent_instance,
 )
 from agent_builder_sdk.custom_types.notification_types import (
+    AgentInstanceStatus,
     AgentStatusChangeDetail,
     HitlTaskStatus,
     HitlTaskStatusChangeDetail,
@@ -252,7 +253,8 @@ class SubagentStatusChangeProcessor:
     """Example processor that queues subagent status change notifications.
 
     Handles NotificationType.AGENT_STATUS_CHANGE events by queuing them for agent processing
-    when the status change involves a subagent.
+    when the status change involves a subagent. A subagent that becomes IDLE, or goes from IDLE
+    back to RUNNING, is not queued: it has not ended.
     """
 
     def __init__(self, notifier: Notifier[AgentStatusChangeDetail] | None = None):
@@ -270,6 +272,10 @@ class SubagentStatusChangeProcessor:
         logger.info(
             f"Agent {detail.agent_instance_id}: {detail.old_status.value} -> {detail.new_status.value}"
         )
+
+        idle, running = AgentInstanceStatus.IDLE, AgentInstanceStatus.RUNNING
+        if detail.new_status is idle or (detail.old_status, detail.new_status) == (idle, running):
+            return {"message": "No processing needed"}
 
         if self.notifier and self.notifier.notify(detail):
             return {"message": "Notified waiter of agent status change"}

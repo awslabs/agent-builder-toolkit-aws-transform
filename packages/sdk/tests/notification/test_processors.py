@@ -267,6 +267,27 @@ class TestSubagentStatusChangeProcessor:
         processor.queue.submit_request.assert_not_called()
         assert result == {"message": "Notified waiter of agent status change"}
 
+    @pytest.mark.parametrize(
+        "old, new, queued",
+        [
+            (AgentInstanceStatus.RUNNING, AgentInstanceStatus.IDLE, False),
+            (AgentInstanceStatus.IDLE, AgentInstanceStatus.RUNNING, False),
+            (AgentInstanceStatus.IDLE, AgentInstanceStatus.COMPLETED, True),
+            (AgentInstanceStatus.IDLE, AgentInstanceStatus.UNRESPONSIVE, True),
+        ],
+    )
+    async def test_only_news_of_an_idle_subagent_is_queued(self, old, new, queued):
+        notifier = MagicMock()
+        notifier.notify.return_value = False
+        processor = SubagentStatusChangeProcessor(notifier=notifier)
+        processor.queue = AsyncMock()
+        detail = AgentStatusChangeDetail("subagent-456", old_status=old, new_status=new)
+
+        await processor.process(Notification(NotificationType.AGENT_STATUS_CHANGE, detail))
+
+        assert processor.queue.submit_request.await_count == queued
+        assert notifier.notify.call_count == queued
+
     async def test_process_status_change_no_queue(self, agent_status_notification):
         """Test processing subagent status change with no queue."""
         processor = SubagentStatusChangeProcessor()
