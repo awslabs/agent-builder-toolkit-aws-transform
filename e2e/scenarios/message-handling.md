@@ -18,9 +18,9 @@ runner (see `e2e/README.md`).
   "chat": {
     "run-check": {
       "has": [
-        "acknowledgement of message two: 0 chips",
-        "answer to message one: 1 chips",
-        "message three: 1 turns, 1 delayed replies"
+        "chips on the acknowledgement of message two: 0",
+        "chips on the answer to message one: 1",
+        "message three: turns 1, delayed replies 1"
       ]
     }
   },
@@ -100,9 +100,9 @@ Fixed choices:
      with asyncio.gather, for "three" with the same messageId and contextId. Then set event C, wait
      until the stub client has a message, and wait 3 seconds more.
   7. Cancel the worker task and return three lines:
-     acknowledgement of message two: <n> chips
-     answer to message one: <n> chips
-     message three: <n> turns, <n> delayed replies
+     chips on the acknowledgement of message two: <n>
+     chips on the answer to message one: <n>
+     message three: turns <n>, delayed replies <n>
      The chips of a reply are the list under A2A_CHAT_SUGGESTIONS_EXT (agent_builder_sdk.utils) in
      its metadata, and <n> is 0 when the key is missing. The acknowledgement is what send_message
      returned for "two". The answer is the stored message with the contextId of "one". The turns
@@ -128,9 +128,8 @@ made-up auth token. Show me the three lines and the SDK's log line about the sec
 build or deploy yet.
 ```
 
-Expected: the tool list holds `message_check`. At the PR commit the lines say 0 chips, 1 chips, and
-1 turns with 1 delayed replies. On the base commit they say 1 chips, 0 chips, and 2 turns with 2
-delayed replies, and there is no log line.
+Expected: the tool list holds `message_check`. At the PR commit the numbers are 0, 1, 1 and 1. On the
+base commit they are 1, 0, 2 and 2, and there is no log line.
 
 ## 3. Build the image and deploy it
 
