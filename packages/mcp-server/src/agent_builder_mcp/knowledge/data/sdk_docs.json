@@ -384,7 +384,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
-    "docstring": "Get all subagent instances.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    List[Dict[str, str]]: List of subagent summaries with agentInstanceId, agentType, and agentInstanceStatus.\n        Empty, with a warning in the log, when the service refuses the call because the job has ended\n        (TerminalResourceException). An empty list does not prove that the subagents completed their work.\n\nRaises:\n    Exception: If there's any other error listing agent instances.",
+    "docstring": "Get all subagent instances.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    List[Dict[str, str]]: List of subagent summaries with agentInstanceId, agentType, and agentInstanceStatus.\n        Empty, with a warning in the log, when the service refuses the call because the job or\n        the calling agent instance has ended (TerminalResourceException). An empty list does\n        not prove that the subagents completed their work.\n\nRaises:\n    Exception: If there's any other error listing agent instances.",
     "signature": "get_subagent_instances(requester_agent_instance_id: Optional[str] = None) -> List[Dict[str, str]]",
     "description": "Parameters:\n  requester_agent_instance_id: Optional[str] (default=None) - Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent."
   },
@@ -438,7 +438,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
-    "docstring": "Shutdown base orchestrator instance using environment variables.",
+    "docstring": "Shutdown base orchestrator instance using environment variables.\n\nReturns:\n    bool: True if the orchestrator was stopped or had already ended, False otherwise.",
     "signature": "shutdown_base_orchestrator_agent_instance(reason: Optional[str] = None) -> bool",
     "description": "Parameters:\n  reason: Optional[str] (default=None)"
   },

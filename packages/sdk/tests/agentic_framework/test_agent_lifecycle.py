@@ -31,6 +31,7 @@ from agent_builder_sdk.agentic_framework.client_factory import (
     PACKAGED_MODELS_DIR,
     create_agentic_api_client,
 )
+from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
 
 
 @pytest.fixture
@@ -504,8 +505,8 @@ class TestAgentLifecycleFunctions:
         mock_manager.list_agent_instances.assert_called_once_with("requester-123")
 
 
-class TestGetSubagentInstancesServiceErrors:
-    """get_subagent_instances on the real boto client and the packaged service model."""
+class TestStopCallsServiceErrors:
+    """The calls of a stop request on the real boto client and the packaged service model."""
 
     @pytest.fixture
     def stubber(self, agent_instance_manager, monkeypatch):
@@ -542,6 +543,20 @@ class TestGetSubagentInstancesServiceErrors:
             get_subagent_instances("requester-123")
 
         assert raised.value.response["Error"]["Code"] == code
+
+    async def test_stop_request_after_the_job_ended_finishes(self, stubber, tmp_path):
+        server = AgentRuntimeServer(agent_factory=mock.Mock(), storage_dir=str(tmp_path))
+        for operation in ("list_agent_instances", "update_agent_instance"):
+            stubber.add_client_error(operation, "TerminalResourceException", "The job has ended")
+
+        result = await server.handle_stop({"agentInstanceId": "test-agent"})
+
+        assert result["message"] == "Stopped the orchestration agent. Stopped 0 subagent(s)"
+
+    def test_orchestrator_shutdown_refused_for_another_reason_fails(self, stubber):
+        stubber.add_client_error("update_agent_instance", "AccessDeniedException", "refused")
+
+        assert shutdown_base_orchestrator_agent_instance() is False
 
 
 class TestAgentLifecycleCaching:
