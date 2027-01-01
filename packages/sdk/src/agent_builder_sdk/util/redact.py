@@ -4,18 +4,19 @@
 a tool that can return a credential calls ``scrub`` itself.
 
 - ``scrub``: AWS access key ids, bearer tokens, PEM private keys, secret-named values (JSON, env file, INI and YAML forms)
-  and any exact secret values the caller passes.
+  and any exact secret values the caller passes. The name stays, and JSON stays valid JSON.
 - ``scrub_transfer_error``: the signature and token of presigned URLs and raw S3 error replies.
   Other text is kept, so it is safe on every log record.
 - ``redact_botocore_credential_logs``: log filters that blank signing headers, request tokens and
   credential response bodies in botocore's DEBUG logs.
 """
 
+import json
 import logging
 import os
 import re
 import traceback
-from typing import Any, Iterable, Optional, Set
+from typing import Any, Iterable, List, Optional, Set
 
 REDACTED = "<redacted>"
 
@@ -49,14 +50,15 @@ def _line_start(group: str) -> str:
 def _quoted(group: str, doubled: bool = False) -> str:
     """A quoted value of at least 8 characters on one line. JSON in a string and a repr put
     backslashes before the quotes: the value ends at the first quote with as many of them as the
-    opening quote. Else it ends at the last quote with more (a value that ends with a backslash).
+    opening quote. Else it ends at the last quote with more (a value that ends with a backslash), or
+    at the end of the text (a value that is cut off).
     ``doubled``: a doubled quote stands for one inside the value (YAML)."""
     close = rf"(?P={group})"
     pair = rf"|{close}{close}" if doubled else ""
     # A run of backslashes is read whole with the character after it, so there is one way to match.
     char = rf"(?:(?!{close})\\*+[^\\\n]{pair})"
     short = rf"(?:(?!{close})[^\\\n]{pair}){{0,{_MIN_SECRET_LEN - 1}}}{close}" + (rf"(?!{close})" if doubled else "")
-    return rf"b?(?P<{group}>\\*[\"'])(?!{short}){char}*(?:{close}|\\+{close})"
+    return rf"b?(?P<{group}>\\*[\"'])(?!{short}){char}*(?:{close}|\\+{close}|\\*\Z)"
 
 
 # An unquoted value inside a string: one word, read whole (possessive), so no part of it stays
@@ -84,6 +86,22 @@ def _value(line: str, quoted: str, kept: str, end: str = "") -> str:
     return rf"(?:{quoted}(?({line})\S*)|{kept}(?({line}){_LINE_WORD}|{_WORD}){end})"
 
 
+_NUMBER = r"-?[0-9][0-9.eE+-]*+"
+# JSON values with no quotes of their own: a number of at least 8 characters, or a list of plain values
+# that holds one, or a string of at least 8 characters with no space that has a digit or is long. A
+# list of words is kept: {"password": ["too_short", "required"]}.
+_LONG_NUMBER = rf"(?=[0-9.eE+-]{{{_MIN_SECRET_LEN}}}){_NUMBER}(?![\w.])"
+_ITEM_CHAR = r"[^\s\"'\\\[\]]"
+_ITEM = rf"(?:\\*[\"']{_ITEM_CHAR}*+\\*[\"']|{_NUMBER}|null|none|true|false)"
+_LONG_ITEM = (
+    rf"(?:\\*[\"'](?=[^\s\"'\\\[\]0-9]*[0-9]|{_ITEM_CHAR}{{20}})"
+    rf"{_ITEM_CHAR}{{{_MIN_SECRET_LEN},}}+\\*[\"']|{_LONG_NUMBER})"
+)
+_LIST = rf"\[\s*(?:(?!{_LONG_ITEM}){_ITEM}\s*,\s*)*+{_LONG_ITEM}(?:\s*,\s*{_ITEM})*+\s*\]"
+
+# The forms of a named value. The group <form>_name holds the text that stays before the value, and
+# the group <form> the quote to put around <redacted>.
+_FORMS = ("json", "list", "env", "ini", "repr", "yaml")
 _CREDENTIAL_RE = re.compile(
     # An AWS access key id, upper case only.
     r"(?-i:\b(?:AKIA|ASIA)[0-9A-Z]{16}\b)"
@@ -92,23 +110,116 @@ _CREDENTIAL_RE = re.compile(
     rf"|\bBearer[ \t]+(?={_BEARER_CHAR}*[0-9]|(?-i:(?=\S{{20}})\S[^\sA-Z]*[A-Z]))"
     rf"{_BEARER_CHAR}{{{_MIN_SECRET_LEN},}}"
     # JSON or a Python dict: "password": "value", also in a JSON string or a repr.
-    rf"|(?<!\\)\\*[\"']{_KEY}\\*[\"']\s*:\s*{_quoted('json')}"
+    rf"|(?P<json_name>(?<!\\)\\*[\"']{_KEY}\\*[\"']\s*:\s*){_quoted('json')}"
+    # A number or a list becomes a string, with the closing quote of its key. Not for "token": 1234.
+    rf"|(?P<list_name>(?<!\\)\\*[\"']{_SECRET_NAME}(?P<list>\\*[\"'])\s*:\s*)(?:{_LONG_NUMBER}|{_LIST})"
     # Env file: API_KEY=value at the start of a line, so an indented keyword argument
     # (password=form.get(...)) is kept.
-    rf"|{_line_start('env_line')}(?:export[ \t]+)?{_KEY}="
+    rf"|(?P<env_name>{_line_start('env_line')}(?:export[ \t]+)?{_KEY}=)"
     rf"{_value('env_line', _quoted('env'), _NOT_CODE + _NOT_SHELL_REF)}"
     # INI (the AWS credentials file): aws_secret_access_key = value. An unquoted value is one word
     # that ends the line or stands before a comment.
-    rf"|{_line_start('ini_line')}[ \t]*{_KEY}[ \t]+=[ \t]+"
+    rf"|(?P<ini_name>{_line_start('ini_line')}[ \t]*{_KEY}[ \t]+=[ \t]+)"
     rf"{_value('ini_line', _quoted('ini'), _NOT_CODE, _LINE_END)}"
     # The repr of boto3 credentials: Credentials(access_key=..., secret_key='...', token='...').
-    rf"|(?:(?<=\()|(?<=, ))(?:secret_key|token)={_quoted('repr')}"
+    rf"|(?P<repr_name>(?:(?<=\()|(?<=, ))(?:secret_key|token)=){_quoted('repr')}"
     # YAML: password: value, also as a list item. An unquoted value is as in INI, so prose such as
     # "password: is required here" is kept. So is structure and typing: {secret}, Optional[str].
-    rf"|{_line_start('yaml_line')}[ \t]*(?:-[ \t]+)?{_KEY}:[ \t]+"
+    rf"|(?P<yaml_name>{_line_start('yaml_line')}[ \t]*(?:-[ \t]+)?{_KEY}:[ \t]+)"
     rf"{_value('yaml_line', _quoted('yaml', doubled=True), _NOT_STRUCTURE + _NOT_CODE + _NOT_SHELL_REF, _LINE_END)}",
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+def _redact(match: "re.Match[str]") -> str:
+    """``<redacted>`` for a match, after the name and between the quotes of a named value."""
+    form = next((form for form in _FORMS if match[f"{form}_name"] is not None), None)
+    if form is None:
+        return REDACTED
+    name = match[f"{form}_name"]
+    quote = match[form] or ""
+    if quote or match[f"{form}_line"] is not None:
+        return f"{name}{quote}{REDACTED}{quote}"
+    # A word inside a string: the backslashes at its end belong to the quote or the "\\n" after it.
+    word = match[0][len(name) :]
+    kept = word.rstrip("\\")
+    if match.string.startswith("\\n", match.end()) and kept.endswith("r"):
+        before_cr = kept[:-1].rstrip("\\")
+        kept = before_cr if len(before_cr) < len(kept) - 1 else kept
+    return f"{name}{REDACTED}{word[len(kept) :]}"
+
+
+_JSON_STRING = r'"(?:[^"\\]|\\.)*+"'
+_JSON_STRING_RE = re.compile(_JSON_STRING)
+_JSON_SCALAR = rf"(?:{_JSON_STRING}|{_NUMBER}|null|true|false)"
+_JSON_SCALAR_RE = re.compile(_JSON_SCALAR)
+_JSON_MEMBER_RE = re.compile(
+    rf"(?P<key>{_JSON_STRING}\s*:\s*)(?:{_JSON_SCALAR}|\[\s*(?:{_JSON_SCALAR}\s*,\s*)*+{_JSON_SCALAR}\s*\])"
+    rf"|{_JSON_STRING}"
+)
+
+
+def _is_json(text: str) -> bool:
+    """Whether ``text`` is a JSON object, list or string."""
+    if not text.lstrip().startswith(("{", "[", '"')):
+        return False
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _redact_json_member(match: "re.Match[str]") -> str:
+    """One member or string of a JSON text, redacted on its own: no match runs past its end, as it
+    would for a value that ends with a backslash."""
+    member, key = match[0], match["key"] or ""
+    # At each quote, because the name can follow one in the key ("user's_password").
+    for quote in re.finditer("[\"']", key):
+        found = _CREDENTIAL_RE.match(member, quote.start())
+        if found and len(key) in (found.end("json_name"), found.end("list_name")):
+            return f'{key}"{REDACTED}"'
+    return _JSON_STRING_RE.sub(_redact_json_string, member)
+
+
+def _redact_json_string(match: "re.Match[str]") -> str:
+    text = match[0]
+    if len(text) < _MIN_SECRET_LEN + 2:
+        return text
+    value = json.loads(text)
+    holds_json = _is_json(value)
+    if holds_json:
+        text = _dumps_if_changed(text, value, scrub(value))
+    # Also as it is written, where an escaped line break does not end a quoted value. The closing
+    # quote is left out, so that it cannot end a value inside the string.
+    redacted = _CREDENTIAL_RE.sub(_redact, text[:-1]) + '"'
+    value = json.loads(redacted)
+    if holds_json:
+        return redacted if _is_json(value) else text
+    return _dumps_if_changed(redacted, value, scrub(value))
+
+
+def _dumps_if_changed(text: str, old: str, new: str) -> str:
+    return text if new == old else json.dumps(new)
+
+
+def _replace_secrets(text: str, secrets: List[str]) -> str:
+    """Replace each exact secret. In a JSON text first in each string and number, so that a number
+    becomes a string, then in what is left (a secret that is JSON itself)."""
+    if not any(secret in text for secret in secrets):
+        return text
+    if _is_json(text):
+        text = _JSON_SCALAR_RE.sub(lambda match: _replace_in_scalar(match[0], secrets), text)
+    for secret in secrets:
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+def _replace_in_scalar(scalar: str, secrets: List[str]) -> str:
+    if scalar.startswith('"'):
+        value = json.loads(scalar)
+        return _dumps_if_changed(scalar, value, _replace_secrets(value, secrets))
+    return f'"{REDACTED}"' if any(secret in scalar for secret in secrets) else scalar
 
 
 # A private key, also with literal "\\n" line ends. With no END line, only its base64 lines go.
@@ -121,14 +232,20 @@ _PEM_RE = re.compile(
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more
-    characters replaced by ``<redacted>``. Longer secrets go first, so a secret that holds a
-    shorter one is removed whole. To redact credentials in the result of your own tool, return
-    ``scrub(text, env_secrets())``."""
-    for secret in sorted((s for s in secrets if s and len(s) >= _MIN_SECRET_LEN), key=len, reverse=True):
-        text = text.replace(secret, REDACTED)
+    characters replaced by ``<redacted>``. A named value keeps its name: ``{"password": "..."}``
+    becomes ``{"password": "<redacted>"}``, and text that is valid JSON stays valid JSON. Longer
+    secrets go first, so a secret that holds a shorter one is removed whole. To redact credentials in
+    the result of your own tool, return ``scrub(text, env_secrets())``."""
+    text = _replace_secrets(
+        text, sorted((s for s in secrets if s and len(s) >= _MIN_SECRET_LEN), key=len, reverse=True)
+    )
     # Before the named values: PRIVATE_KEY= takes only the first line.
     text = _PEM_RE.sub(REDACTED, text)
-    return _CREDENTIAL_RE.sub(REDACTED, text)
+    if not _CREDENTIAL_RE.search(text):
+        return text
+    if _is_json(text):
+        return _JSON_MEMBER_RE.sub(_redact_json_member, text)
+    return _CREDENTIAL_RE.sub(_redact, text)
 
 
 def env_secrets(environ: Optional[Any] = None) -> Set[str]:

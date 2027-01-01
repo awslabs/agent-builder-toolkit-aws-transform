@@ -5197,7 +5197,7 @@
     "kind": "function",
     "file": "agent_builder_sdk/util/redact.py",
     "module": "agent_builder_sdk.util.redact",
-    "docstring": "Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more\ncharacters replaced by ``<redacted>``. Longer secrets go first, so a secret that holds a\nshorter one is removed whole. To redact credentials in the result of your own tool, return\n``scrub(text, env_secrets())``.",
+    "docstring": "Return ``text`` with each credential match and each exact ``secrets`` value of 8 or more\ncharacters replaced by ``<redacted>``. A named value keeps its name: ``{\"password\": \"...\"}``\nbecomes ``{\"password\": \"<redacted>\"}``, and text that is valid JSON stays valid JSON. Longer\nsecrets go first, so a secret that holds a shorter one is removed whole. To redact credentials in\nthe result of your own tool, return ``scrub(text, env_secrets())``.",
     "signature": "scrub(text: str, secrets: Iterable[str] = ()) -> str",
     "description": "Parameters:\n  text: str (required)\n  secrets: Iterable[str] (default=())"
   },
