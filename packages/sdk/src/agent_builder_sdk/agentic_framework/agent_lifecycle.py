@@ -285,13 +285,23 @@ def initialize_agent_instance() -> None:
 
 
 def shutdown_base_orchestrator_agent_instance(reason: Optional[str] = None) -> bool:
-    """Shutdown base orchestrator instance using environment variables."""
+    """Shutdown base orchestrator instance using environment variables.
+
+    Returns:
+        bool: True if the orchestrator was stopped or had already ended, False otherwise.
+    """
     try:
         manager = get_agent_instance_manager()
         manager.set_stopped(manager.agent_instance_id, reason)
         logger.info(f"Stopped orchestrator agent instance: {manager.agent_instance_id}")
         return True
     except Exception as e:
+        if (
+            isinstance(e, botocore.exceptions.ClientError)
+            and e.response["Error"]["Code"] == "TerminalResourceException"
+        ):
+            logger.warning(f"Nothing to stop, the service reports a terminal state: {e}")
+            return True
         logger.warning(
             f"Failed to stop orchestrator agent instance {manager.agent_instance_id}: {e}"
         )
@@ -339,9 +349,21 @@ def get_subagent_instances(
 
     Returns:
         List[Dict[str, str]]: List of subagent summaries with agentInstanceId, agentType, and agentInstanceStatus.
+            Empty, with a warning in the log, when the service refuses the call because the job or
+            the calling agent instance has ended (TerminalResourceException). An empty list does
+            not prove that the subagents completed their work.
+
+    Raises:
+        Exception: If there's any other error listing agent instances.
     """
     manager = get_agent_instance_manager()
-    agents = manager.list_agent_instances(requester_agent_instance_id)
+    try:
+        agents = manager.list_agent_instances(requester_agent_instance_id)
+    except botocore.exceptions.ClientError as error:
+        if error.response["Error"]["Code"] != "TerminalResourceException":
+            raise
+        logger.warning(f"No subagents listed, the service reports a terminal state: {error}")
+        return []
     return [
         agent
         for agent in agents.get("agentInstanceSummaries", [])

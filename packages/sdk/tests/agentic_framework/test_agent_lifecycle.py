@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import logging
 import tempfile
 from pathlib import Path
 from typing import Dict, Union
@@ -9,6 +10,7 @@ from unittest import mock
 import pytest
 from botocore.exceptions import ClientError
 from botocore.model import ServiceModel
+from botocore.stub import Stubber
 from botocore.validate import ParamValidator
 
 from agent_builder_sdk.agentic_framework.agent_lifecycle import (
@@ -25,7 +27,11 @@ from agent_builder_sdk.agentic_framework.agent_lifecycle import (
     shutdown_subagent_instance,
     wait_for_agent_non_invoking,
 )
-from agent_builder_sdk.agentic_framework.client_factory import PACKAGED_MODELS_DIR
+from agent_builder_sdk.agentic_framework.client_factory import (
+    PACKAGED_MODELS_DIR,
+    create_agentic_api_client,
+)
+from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
 
 
 @pytest.fixture
@@ -497,6 +503,60 @@ class TestAgentLifecycleFunctions:
         ]
         assert result == expected
         mock_manager.list_agent_instances.assert_called_once_with("requester-123")
+
+
+class TestStopCallsServiceErrors:
+    """The calls of a stop request on the real boto client and the packaged service model."""
+
+    @pytest.fixture
+    def stubber(self, agent_instance_manager, monkeypatch):
+        monkeypatch.setenv("USE_EXTERNAL_AGENTIC_API", "true")
+        agent_instance_manager.client = create_agentic_api_client(
+            endpoint_url="https://example.com", region="us-east-1"
+        )
+        monkeypatch.setattr(
+            "agent_builder_sdk.agentic_framework.agent_lifecycle.get_agent_instance_manager",
+            lambda: agent_instance_manager,
+        )
+        with Stubber(agent_instance_manager.client) as stubber:
+            yield stubber
+            stubber.assert_no_pending_responses()
+
+    def test_terminal_job_gives_empty_list_and_one_warning(self, stubber, caplog):
+        code = "TerminalResourceException"
+        operation = stubber.client.meta.service_model.operation_model("ListAgentInstances")
+        assert code in [shape.name for shape in operation.error_shapes]
+        stubber.add_client_error("list_agent_instances", code, "The job is COMPLETED")
+
+        with caplog.at_level(logging.WARNING):
+            assert get_subagent_instances("requester-123") == []
+
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "The job is COMPLETED" in warnings[0]
+
+    @pytest.mark.parametrize("code", ["AccessDeniedException", "ResourceNotFoundException"])
+    def test_other_errors_raise(self, stubber, code):
+        stubber.add_client_error("list_agent_instances", code, "refused")
+
+        with pytest.raises(ClientError) as raised:
+            get_subagent_instances("requester-123")
+
+        assert raised.value.response["Error"]["Code"] == code
+
+    async def test_stop_request_after_the_job_ended_finishes(self, stubber, tmp_path):
+        server = AgentRuntimeServer(agent_factory=mock.Mock(), storage_dir=str(tmp_path))
+        for operation in ("list_agent_instances", "update_agent_instance"):
+            stubber.add_client_error(operation, "TerminalResourceException", "The job has ended")
+
+        result = await server.handle_stop({"agentInstanceId": "test-agent"})
+
+        assert result["message"] == "Stopped the orchestration agent. Stopped 0 subagent(s)"
+
+    def test_orchestrator_shutdown_refused_for_another_reason_fails(self, stubber):
+        stubber.add_client_error("update_agent_instance", "AccessDeniedException", "refused")
+
+        assert shutdown_base_orchestrator_agent_instance() is False
 
 
 class TestAgentLifecycleCaching:
