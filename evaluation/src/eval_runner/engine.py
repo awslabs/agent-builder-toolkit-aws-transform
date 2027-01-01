@@ -114,7 +114,7 @@ class EvaluationEngine:
                 tc = by_id.get(result.test_case_id)
                 if tc is None:
                     continue
-                self._accumulate_result(per_complexity, tc.complexity, result)
+                self._accumulate_result(per_complexity, str(tc.complexity), result)
                 for tag in tc.tags:
                     self._accumulate_result(per_tag, tag, result)
             for data in per_complexity.values():

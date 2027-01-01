@@ -73,7 +73,6 @@ class EvalCase:
         prompt: Initial prompt to send to the agent under test.
         description: Scenario goal — guides the simulated human agent.
         assertions: List of assertions to check against the transcript.
-        complexity: Difficulty bucket for aggregation (e.g., "easy"/"medium"/"hard").
         tags: Tags for filtering (e.g., ["journey", "foundation"]).
         targets: Runtime formats this scenario is compatible with (e.g., ["power", "plugin"]).
             Empty means compatible with both.
@@ -86,6 +85,7 @@ class EvalCase:
             workspace. Resolved relative to the scenario JSON file.
         mocks: CLI and MCP mock definitions. When provided, the eval runner
             intercepts matching calls and returns canned responses.
+        complexity: Difficulty bucket for aggregation ("simple", "medium" or "complex").
     """
 
     id: str
@@ -93,7 +93,6 @@ class EvalCase:
     prompt: str
     description: str
     assertions: list[dict[str, Any]]
-    complexity: str = "medium"
     tags: list[str] = field(default_factory=list)
     targets: list[str] = field(default_factory=list)
     max_turns: int = 10
@@ -103,6 +102,7 @@ class EvalCase:
     workspace_setup: str | None = None
     workspace_dir: str | None = None
     mocks: dict[str, Any] | None = None
+    complexity: str = "medium"
 
 
 def _build_scenario_prompt(scenario: EvalCase) -> str:

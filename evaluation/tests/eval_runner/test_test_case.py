@@ -92,6 +92,12 @@ class TestTestCase:
         )
         assert case.complexity == "medium"
 
+    def test_eval_case_keeps_its_positional_order(self):
+        from eval_runner.execution.runner import EvalCase
+
+        case = EvalCase("c1", "c", "p", "d", [], ["journey"])
+        assert case.tags == ["journey"]
+
 
 class TestTestCaseLoader:
     def _write_test_file(self, path: Path, data: list[dict]):

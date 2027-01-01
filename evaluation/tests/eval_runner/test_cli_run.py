@@ -169,3 +169,14 @@ def test_a_null_complexity_counts_as_medium(workspace: Path) -> None:
     assert run() == 0
 
     assert set(json.loads(SUMMARY.read_text())["per_complexity"]) == {"medium", "hard"}
+
+
+def test_a_numeric_complexity_compares_with_its_own_summary(workspace: Path) -> None:
+    """A JSON file turns the number into a string key, and "hard" cannot sort with a number."""
+    path = workspace / "evals" / "a.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "complexity": 3}))
+
+    assert run() == 0
+    assert run("--baseline", str(SUMMARY)) == 0
+
+    assert set(json.loads(SUMMARY.read_text())["per_complexity"]) == {"3", "hard"}
