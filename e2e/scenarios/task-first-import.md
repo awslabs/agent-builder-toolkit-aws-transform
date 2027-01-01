@@ -10,7 +10,7 @@ Transform job. Every prompt below is typed verbatim by the simulated builder. Pl
 {
   "id": "task-first-import",
   "title": "The task types can be the first SDK import",
-  "pr": 999999,
+  "pr": 170,
   "agent": "firstimport-",
   "chat_label": "First Import Demo",
   "workspace": "toolkit-pr-e2e",
