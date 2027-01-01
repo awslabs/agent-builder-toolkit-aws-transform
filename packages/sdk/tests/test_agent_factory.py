@@ -1017,7 +1017,7 @@ def test_factory_keeps_its_positional_parameter_order(name):
     parameters = inspect.signature(factories[name]).parameters
     params = list(parameters)
     assert params[: len(_V1_POSITIONAL[name])] == _V1_POSITIONAL[name]
-    assert params[-1] == "enable_transient_retry"
+    assert params[-2:] == ["enable_transient_retry", "summarize_history"]
     assert parameters["enable_transient_retry"].default is True
 
 
