@@ -43,7 +43,8 @@ from agent_builder_sdk.agentic_framework.a2a_manager import get_a2a_manager
 from agent_builder_sdk.constants import GUARDRAIL_STOP_REASONS
 from agent_builder_sdk.custom_types.common_types import A2AMessage
 from agent_builder_sdk.env_var import get_agent_context_from_env
-from agent_builder_sdk.streaming.config import StreamingConfig
+from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
+from agent_builder_sdk.streaming.tool_arguments import has_argument_policy, shown_arguments
 from agent_builder_sdk.ui_chat.a2ui import forget_surfaces_in, take_surfaces
 from agent_builder_sdk.ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from agent_builder_sdk.util.suggestions_manager import get_and_consume_suggestions
@@ -129,7 +130,9 @@ def _extract_reasoning_text(message: Dict[str, Any]) -> str:
     return joined
 
 
-def _format_tool_uses(message: Dict[str, Any]) -> str:
+def _format_tool_uses(
+    message: Dict[str, Any], config: StreamingConfig = DEFAULT_STREAMING_CONFIG
+) -> str:
     """Render a model call's tool_use blocks as a formatted "Using tool" text block.
 
     The persist channel carries text only, so the structured tool card the stream showed
@@ -137,7 +140,7 @@ def _format_tool_uses(message: Dict[str, Any]) -> str:
     its args), so the tool step replays on refresh. Parallel tools in one model call are
     listed together (they share one ``tool_message_id``). Returns "" when the call made no
     tool call. Each tool's args are capped at ``_MAX_TOOL_ARGS_CHARS`` so a large input
-    can't bloat history."""
+    can't bloat history. Args that ``config`` hides or sanitizes are shown as on the stream."""
     lines: List[str] = []
     for block in message.get("content", []):
         if not isinstance(block, dict):
@@ -146,10 +149,17 @@ def _format_tool_uses(message: Dict[str, Any]) -> str:
         if not isinstance(tool_use, dict):
             continue
         name = tool_use.get("name") or "unknown"
-        try:
-            args = json.dumps(tool_use.get("input", {}), ensure_ascii=False, sort_keys=True)
-        except (TypeError, ValueError):
-            args = str(tool_use.get("input", {}))
+        if has_argument_policy(name, config):
+            shown = shown_arguments(name, tool_use.get("input"), config)
+            if shown is None:
+                lines.append(f"Using tool `{name}`")
+                continue
+            args = shown
+        else:
+            try:
+                args = json.dumps(tool_use.get("input", {}), ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                args = str(tool_use.get("input", {}))
         if len(args) > _MAX_TOOL_ARGS_CHARS:
             args = args[:_MAX_TOOL_ARGS_CHARS] + "… (truncated)"
         lines.append(f"Using tool `{name}`\n```json\n{args}\n```")
@@ -370,7 +380,7 @@ class StreamingResponsePersistHook(HookProvider):
             # tool call AND for which the adapter minted a tool id — and only when emit_tool_calls
             # is on, so persistence matches the stream (the adapter drops tool events when off).
             if self._config.emit_tool_calls:
-                tool_text = _format_tool_uses(message)
+                tool_text = _format_tool_uses(message, self._config)
                 tool_id = getattr(stream_state, "tool_message_id", None)
                 if tool_text and tool_id:
                     await self._safe_persist(tool_text, context_id, tool_id, is_partial=True)

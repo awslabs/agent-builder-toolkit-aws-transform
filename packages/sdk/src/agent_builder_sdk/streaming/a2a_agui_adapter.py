@@ -18,7 +18,8 @@ Parallel tool calls stream sequentially (start/deltas/stop for tool A, then B), 
 a new toolUseId closes the previous tool and opens the next.
 
 Tool-call args are the incremental fragment (delta.toolUse.input), not the
-cumulative buffer, to avoid O(n^2) on the wire.
+cumulative buffer, to avoid O(n^2) on the wire. Args that ``StreamingConfig`` hides or
+sanitizes are held until the call closes (see ``tool_arguments``).
 
 ``StreamingConfig`` gates the reasoning and tool-call categories at each branch head:
 if a category is off we return before opening its block, so no start/content/end is
@@ -28,7 +29,7 @@ emitted and nothing is left dangling. Text (narration + final answer) is always 
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ag_ui.core import (
     BaseEvent,
@@ -61,6 +62,7 @@ from agent_builder_sdk.streaming.a2a_frame_utils import (
     task_opener,
 )
 from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
+from agent_builder_sdk.streaming.tool_arguments import has_argument_policy, shown_arguments
 
 
 @dataclass
@@ -130,6 +132,9 @@ class StreamState:
     # Filled by a hook that ends the turn with a message for the user (see TurnErrorNote); the
     # terminal RUN_ERROR then carries that message instead of the generic error.
     error_note: TurnErrorNote = field(default_factory=TurnErrorNote)
+    # (name, arguments so far, config) of the open tool call when its arguments may not be shown as
+    # they are; decided when the call closes.
+    held_tool_call: Optional[Tuple[str, Any, StreamingConfig]] = None
 
     def __post_init__(self) -> None:
         self.run_id = str(uuid.uuid4())
@@ -225,6 +230,11 @@ def _close_message_if_open(state: StreamState, out: List[BaseEvent]) -> None:
 
 def _close_tool_if_open(state: StreamState, out: List[BaseEvent]) -> None:
     if state.open_tool_id is not None:
+        if state.held_tool_call is not None:
+            arguments = shown_arguments(*state.held_tool_call)
+            state.held_tool_call = None
+            if arguments is not None:
+                out.append(ToolCallArgsEvent(tool_call_id=state.open_tool_id, delta=arguments))
         # ToolCallEnd carries only toolCallId; it correlates to the START that
         # already carried the messageId.
         out.append(ToolCallEndEvent(tool_call_id=state.open_tool_id))
@@ -354,6 +364,9 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
                     parent_message_id=state.tool_message_id,
                 )
             )
+        if has_argument_policy(tool.get("name", ""), cfg):
+            state.held_tool_call = (tool.get("name", ""), tool.get("input"), cfg)
+            return out
         # Args are the incremental fragment, not the cumulative current_tool_use buffer.
         delta = (event.get("delta") or {}).get("toolUse", {}).get("input", "")
         if delta:

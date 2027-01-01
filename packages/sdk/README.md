@@ -181,6 +181,19 @@ The `simple_cli_agent_core.py` entry point exposes the same option as `--concurr
 
 **Long silent tools**: a tool that runs for minutes sends nothing on the stream, so an idle timeout between the agent and the client can cut it. With `StreamingConfig(keepalive_seconds=30)`, the stream sends an AG-UI `CUSTOM` event named `keepalive` (value `{}`) after 30 seconds without a frame. It is off by default. Choose a number below the shortest idle timeout on the way, and first check that your client ignores a `CUSTOM` name that it does not know. The event is not stored in the chat and does not extend `turn_timeout_seconds`. It is sent on an orchestrator's stream, not on a subagent's.
 
+**Tool arguments**: by default the user sees the arguments of every tool call, live and after a reload. To hide them for some tools, or to show only a part, set one or both of:
+
+```python
+def show(tool_name, arguments):
+    """Return the arguments to show; {} shows only the tool's name."""
+    arguments.pop("password", None)
+    return arguments
+
+StreamingConfig(argument_hidden_tools={"connect_database"}, tool_argument_sanitizer=show)
+```
+
+Both apply to the live stream and to the stored copy. The tool and the model keep the full arguments. If the function raises or returns something that is not a mapping, only the tool's name is shown. With a function set, the arguments of a call arrive in one event when the call is complete. Tool names must match exactly; to cover a call whose name the model got wrong, use the function. Both options cover the chat of an orchestrator: the agent's own logs, and a subagent's stream to another agent, can still hold the full arguments.
+
 **Concurrency contract**: with streaming on, several users' turns run concurrently on one event loop. Tools and hooks must not keep per-request state in module-level or class-level mutable globals; use a `contextvars.ContextVar` or the per-request `ToolContext` / `invocation_state` instead.
 
 **Factory requirement**: your agent factory must accept and forward `conversation_repository` and `memory_manager` (for example `def agent_factory(mcp_client, storage_dir, **kwargs)` passing both to `create_default_orchestrator`). The server checks this at startup.

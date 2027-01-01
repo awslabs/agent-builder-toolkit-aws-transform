@@ -3,7 +3,7 @@
 """Config for the agent's streaming behavior."""
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Callable, Collection, Mapping, Optional
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,14 @@ class StreamingConfig:
       sends an AG-UI ``CUSTOM`` event named ``keepalive``, so that an idle timeout on the way does
       not cut a turn whose tool runs for minutes. It is not persisted and does not extend
       ``turn_timeout_seconds``. ``None`` (the default) sends none.
+    - ``argument_hidden_tools`` — names of tools whose calls show only the tool's name, on the
+      live stream and in the stored copy.
+    - ``tool_argument_sanitizer`` — called as ``(tool_name, arguments)`` with a copy of the
+      complete arguments of every other tool; what it returns is shown instead of them, on the
+      live stream and in the stored copy (``{}`` shows only the name). It runs on the event loop,
+      once for each of the two, so keep it fast and without side effects. When it raises or
+      returns something that is not a mapping, only the name is shown. With it set, the arguments
+      of a call arrive as one event when the call is complete, and not in pieces.
     """
 
     agent_idle_ttl_seconds: float = 30 * 60
@@ -44,6 +52,8 @@ class StreamingConfig:
     emit_tool_calls: bool = True
     turn_timeout_seconds: float = 9 * 60
     keepalive_seconds: Optional[float] = None
+    argument_hidden_tools: Collection[str] = frozenset()
+    tool_argument_sanitizer: Optional[Callable[[str, dict[str, Any]], Mapping[str, Any]]] = None
 
     def __post_init__(self) -> None:
         if self.keepalive_seconds is not None and not self.keepalive_seconds > 0:
