@@ -33,6 +33,7 @@ from agent_builder_sdk.agentic_framework.agent_lifecycle import (
     shutdown_base_orchestrator_agent_instance,
     shutdown_subagent_instance,
 )
+from agent_builder_sdk.constants import HITL_SUBMITTED_SENDER
 from agent_builder_sdk.custom_types.notification_types import (
     AgentStatusChangeDetail,
     HitlTaskStatus,
@@ -119,7 +120,7 @@ class HitlTaskProcessor:
             prompt = f"HITL Task {detail.hitl_task_id} is submitted"
             request_id = await self.queue.submit_request(
                 message=prompt,
-                sender="hitl_notification",
+                sender=HITL_SUBMITTED_SENDER,
                 context_id=detail.hitl_task_id,
                 priority=RequestPriority.HIGH,
             )

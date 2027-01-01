@@ -210,11 +210,14 @@ def _agent_with_a_delivered_artifact(
 
 
 async def _stored_reply(
-    handler: QueueRequestHandler, agent: Any, turn_source: Optional[MessageSourceType] = None
+    handler: QueueRequestHandler,
+    agent: Any,
+    turn_source: Optional[MessageSourceType] = None,
+    sender: Optional[str] = None,
 ) -> QueueResponse:
     """Run one turn in a fresh context, so no source ContextVar set elsewhere leaks in;
     ``turn_source`` is the ContextVar value the orchestrator would have set for the turn."""
-    request = QueueRequest(context=dict(context_id="context-id"))
+    request = QueueRequest(context=dict(context_id="context-id", sender=sender))
     handler.request_queue.dequeue.side_effect = [request, asyncio.CancelledError()]
     context = contextvars.Context()
     if turn_source is not None:
@@ -306,6 +309,22 @@ async def test_a_user_turns_reply_is_linked_and_a_subagents_is_not(
             queue_request_handler, _agent_with_a_delivered_artifact(agent_result, other), source
         )
         assert (NEW_LINK in response.message) is linked, source
+
+
+async def test_the_reply_to_a_submitted_form_is_linked(
+    queue_request_handler: QueueRequestHandler, agent_result: AgentResult
+) -> None:
+    """The turn that HitlTaskProcessor queues, not one that another notification starts."""
+    for sender, linked in (
+        ("hitl_notification", True),
+        ("subagent_status_notification", False),
+        ("proactive_greeting", False),
+        (None, False),
+    ):
+        source = MessageSourceType.NOTIFICATION
+        agent = _agent_with_a_delivered_artifact(agent_result, source)
+        response = await _stored_reply(queue_request_handler, agent, source, sender)
+        assert (NEW_LINK in response.message) is linked, sender
 
 
 async def test_reply_is_stored_when_the_artifact_state_cannot_be_read(

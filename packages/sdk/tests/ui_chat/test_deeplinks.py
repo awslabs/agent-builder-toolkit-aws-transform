@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for UI Deeplinks module."""
 
+import re
+from urllib.parse import unquote
+
 import pytest
 
 from agent_builder_sdk.ui_chat.deeplinks import Deeplinks
@@ -165,6 +168,30 @@ class TestArtifact:
     def test_artifact_requires_exactly_one_id(self, ids: dict[str, str]) -> None:
         with pytest.raises(TypeError, match="artifact_id"):
             Deeplinks.artifact("Report", **ids)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "my report.pdf",
+            "plan (v2).pdf",
+            "x](https://evil.example).pdf",
+            "50% done.csv",
+            "already%2Fencoded.csv",
+            "what?.txt",
+            "part#1.txt",
+            "r\u00e9sum\u00e9-\u8a08\u753b.pdf",
+            "..hidden..txt",
+            "<b>`x`&y.html",
+        ],
+    )
+    def test_artifact_storage_key_is_one_encoded_segment(self, name: str) -> None:
+        key = f"jobs/j-1/output/{name}"
+        link = Deeplinks.artifact("R", artifact_id=key)
+        segment = link.removeprefix("[R](aws-transform://~/artifacts/").removesuffix(")")
+        assert re.fullmatch(r"[A-Za-z0-9_.~%-]+", segment)
+        assert unquote(segment) == key
+        for ids in ({"job_id": "j"}, {"job_id": "j", "workspace_id": "w"}):
+            assert Deeplinks.artifact("R", key, **ids).endswith(f"/artifacts/{segment})")
 
 
 class TestArtifactsList:

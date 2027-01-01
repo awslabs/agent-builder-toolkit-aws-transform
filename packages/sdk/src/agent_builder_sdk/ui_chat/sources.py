@@ -28,8 +28,10 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from agent_builder_sdk.env_var import ENV_KEY_JOB_ID, ENV_KEY_WORKSPACE_ID
+from agent_builder_sdk.ui_chat.deeplinks import _is_storage_key
 
 logger = logging.getLogger(__name__)
 
@@ -87,20 +89,27 @@ class Sources:
 
         Args:
             title: Display title shown in the sources widget.
-            artifact_id: The artifact ID used in the deeplink path.
+            artifact_id: The artifact's ``artifactId``, a UUID or a storage key
+                (``a/b/report.pdf``), not URL-encoded.
             description: Optional description shown below the title.
 
         Returns:
             self for chaining.
 
         Raises:
-            ValueError: If artifact_id is not a valid UUID.
+            ValueError: If artifact_id is not a valid UUID or storage key.
         """
-        _validate_uuid(artifact_id, "artifact_id")
+        if not _is_storage_key(artifact_id):
+            try:
+                uuid.UUID(artifact_id)
+            except ValueError:
+                raise ValueError(
+                    f"artifact_id must be a valid UUID or storage key, got: {artifact_id}"
+                )
         entry_id = str(uuid.uuid4())
         link = (
             f"aws-transform://workspaces/{self._workspace_id}"
-            f"/jobs/{self._job_id}/artifacts/{artifact_id}"
+            f"/jobs/{self._job_id}/artifacts/{quote(artifact_id, safe='')}"
         )
         self._entries.append(
             SourceEntry(id=entry_id, title=title, link=link, description=description)

@@ -3011,7 +3011,7 @@ Bedrock guardrails provide content filtering and safety controls for your agent 
 
 #### Artifact Links in Replies
 
-`Deeplinks.artifact(display_text, artifact_id, job_id=None, workspace_id=None)` builds a Markdown link to an artifact. The last segment of the link is the artifact's `artifactId`, not its file name or label. The earlier keyword `artifact_name=` still works and takes the same ID.
+`Deeplinks.artifact(display_text, artifact_id, job_id=None, workspace_id=None)` builds a Markdown link to an artifact. The last segment of the link is the artifact's `artifactId`, not its file name or label. An ID can be a UUID or a storage key such as `a/b/my report.pdf`. Pass it as it is: `Deeplinks.artifact` and `Sources.add_artifact_source` URL-encode it into that one segment. `Sources` refuses a storage key that has no `/`, or that has an empty, `.` or `..` path segment, and the hook below does not link it. The earlier keyword `artifact_name=` still works and takes the same ID.
 
 The SDK can also add these links for you. `ArtifactDeliveryHookProvider` records each customer file that a turn verifies, and the reply of that turn gets a link to each file that it does not link yet. The feature is off until you add the hook to each orchestrator agent that answers users:
 
@@ -3038,12 +3038,13 @@ If you construct your own orchestrator, you can pass `ArtifactDeliveryHookProvid
 | Rule | Detail |
 |---|---|
 | What is linked | An artifact for which a `get_artifact_metadata` tool result in the same turn shows `artifactType.categoryType` `CUSTOMER_OUTPUT` and `isS3ObjectPresent.publicBucket` `true`. A completed upload alone is not enough, so tell the model to call `get_artifact_metadata` after it uploads a customer file. |
-| Upload settings | Upload the file with `categoryType` `CUSTOMER_OUTPUT` and `visibility="EXTERNAL"` (the `visibility` argument of `create_artifact_upload_url`). The default visibility is `INTERNAL`, and `ArtifactStore` always uploads as `INTERNAL`. An `INTERNAL` upload is not visible to the user and gets no link. |
+| Upload settings | Upload the file with `categoryType` `CUSTOMER_OUTPUT` and `visibility="EXTERNAL"` (the `visibility` argument of `create_artifact_upload_url`). The default visibility is `INTERNAL`, also for `ArtifactStore.upload_artifact`. An `INTERNAL` upload is not visible to the user and gets no link. |
 | Tool name | Must be exactly `get_artifact_metadata`. If your MCP client adds a prefix to tool names, the hook records nothing. |
 | Servers | `AgentRuntimeServer` (`message/send` and `message/stream`). `StatelessAgentRuntimeServer` does not add links. |
-| Which replies | Replies to user turns only. Replies to subagents and notifications, and guardrail refusals, get no links. |
-| No duplicates | A file that the reply already links (a Markdown link or a `<...>` autolink to its `aws-transform://` deeplink) is not linked again. |
-| Link text | The artifact label, or else the file name, with Markdown characters escaped. The link URL contains only the `artifactId`. |
+| Which replies | Replies to user turns, which include a form submitted in chat, and the reply to a submitted HITL task. Replies to subagents and to other notifications, and guardrail refusals, get no links. |
+| Submitted HITL task | This is the turn that the SDK's `HitlTaskProcessor` queues. A processor of yours that queues it must use `sender="hitl_notification"`. The SDK stores the reply but does not post it to chat. A notification processor of yours can read it with `QueueService.wait_for_response` and post it; the links are in its text. |
+| No duplicates | A file that the reply already links (a Markdown link or a `<...>` autolink to its `aws-transform://` deeplink) is not linked again. For a storage key, the link must have the encoding that `Deeplinks.artifact` writes. |
+| Link text | The artifact label, or else the file name, with Markdown characters escaped. The link URL contains only the `artifactId`, URL-encoded. |
 | Streamed turns | On a `message/stream` turn, the link is added to the copy of the reply that is stored in the chat, not to the live stream. The user sees it after a reload. |
 
 #### Available Tools & Integrations
@@ -3244,7 +3245,7 @@ Request Parameters:
 
 ```
 - requestContext (RequestContext) - REQUIRED
-- artifactId (String) - REQUIRED - UUID of artifact to download
+- artifactId (String) - REQUIRED - ID of artifact to download (a UUID or a storage key)
 ```
 
 Response:
@@ -3255,6 +3256,24 @@ Response:
 ```
 
 The SDK's `ArtifactStore.download_artifact` streams the body to disk and fails a body over 5 GiB. The limit applies to every artifact, also one in a customer bucket. When the response declares a Content-Length over 5 GiB, the download fails before any of the body is read.
+
+To fetch the file with your own code, get the URL from `ArtifactStore.create_download_url`:
+
+```python
+download = artifact_store.create_download_url(artifact_id)
+headers = {name: values[0] for name, values in download["requestHeaders"].items()}
+with requests.get(download["s3preSignedUrl"], headers=headers, stream=True, timeout=(5, 60)) as response:
+    ...
+```
+
+The URL is a secret until `s3UrlExpiryTimestamp`: whoever has it can read the file. Do not log it, put it in an error message or return it from a tool.
+
+Errors of `ArtifactStore` say what failed:
+
+| Attribute | On which error | Value |
+|---|---|---|
+| `status_code` | An SDK error (`BaseAgentError`) that a storage reply caused | The HTTP status of an error reply (400 or higher), for example `403`. Else `None`, for example when the connection failed or the body was cut short. |
+| `artifact_id` | Every error of `upload_artifact` after the artifact was created, also a botocore `ClientError` | The artifact's ID. Read it with `getattr(error, "artifact_id", None)`, and pass it as `artifact_id`, without `category_type`, `file_type` and `schema_type`, to try again without a second artifact. |
 
 ### CompleteArtifactUpload
 

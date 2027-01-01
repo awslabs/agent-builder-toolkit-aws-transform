@@ -86,6 +86,10 @@ class ArtifactStore(AgenticApiHelper):
         ``file_name`` is stored as the artifact's file path (at most 838 characters), so a
         download can restore it (see artifact_file_name), and ``description`` (at most 4000
         characters) is stored with it. ``schema_type`` is stored with the type of a new artifact.
+
+        An error raised once the artifact exists has its ID as ``artifact_id``, whatever the type
+        of the error. Read it with ``getattr(error, "artifact_id", None)``. To try again without
+        a second artifact, pass it as ``artifact_id`` in place of the category, file and schema type.
         """
         if content and source_file_path is not None:
             raise ValueError("Cannot provide both content and source_file_path")
@@ -156,6 +160,7 @@ class ArtifactStore(AgenticApiHelper):
             )
             self.client.complete_artifact_upload(**complete_request)
         except Exception as e:
+            e.artifact_id = artifact_id  # type: ignore[attr-defined]
             self._raise_for_customer_config_error(e, "Error uploading artifact")
             logger.exception("Error uploading artifact")
             raise
@@ -174,6 +179,34 @@ class ArtifactStore(AgenticApiHelper):
             logger.exception(message)
             raise
 
+    def create_download_url(
+        self, artifact_id: str, *, visibility: VisibilityType | None = None
+    ) -> abt.CreateArtifactDownloadUrlResponseTypeDef:
+        """Get a presigned URL that downloads an artifact, for code that fetches the file itself.
+
+        Send a GET to ``s3preSignedUrl`` with the first value of each of the ``requestHeaders``,
+        before ``s3UrlExpiryTimestamp``. Until then the URL is a secret: whoever has it can read
+        the file. Do not log it, put it in an error or show it to the model. ``visibility`` is
+        sent with the request only when given.
+        """
+        try:
+            return self._request_download_url(artifact_id, visibility)
+        except Exception as e:
+            message = f"Error creating a download URL for artifact {artifact_id}"
+            self._raise_for_customer_config_error(e, message)
+            logger.exception(message)
+            raise
+
+    def _request_download_url(
+        self, artifact_id: str, visibility: VisibilityType | None
+    ) -> abt.CreateArtifactDownloadUrlResponseTypeDef:
+        request = abt.CreateArtifactDownloadUrlRequestRequestTypeDef(
+            artifactId=artifact_id, requestContext=self._create_request_context()
+        )
+        if visibility is not None:
+            request["visibility"] = visibility
+        return self.client.create_artifact_download_url(**request)
+
     def download_artifact(
         self,
         artifact_id: str,
@@ -188,12 +221,7 @@ class ArtifactStore(AgenticApiHelper):
         sent with the request only when given.
         """
         try:
-            request = abt.CreateArtifactDownloadUrlRequestRequestTypeDef(
-                artifactId=artifact_id, requestContext=self._create_request_context()
-            )
-            if visibility is not None:
-                request["visibility"] = visibility
-            download_response = self.client.create_artifact_download_url(**request)
+            download_response = self._request_download_url(artifact_id, visibility)
             download_from_presigned_url(
                 download_response,
                 destination_file_path,
@@ -211,7 +239,9 @@ class ArtifactStore(AgenticApiHelper):
             if error.response["Error"]["Code"] == "CustomerConfigurationException":
                 # The error message for this exception is already customer-facing.
                 message = error.response["Error"]["Message"]
-                raise UserBaseAgentError(internal_message, message) from error
+                user_error = UserBaseAgentError(internal_message, message)
+                user_error.artifact_id = getattr(error, "artifact_id", None)
+                raise user_error from error
 
 
 def artifact_file_name(metadata: abt.GetArtifactMetadataResponseTypeDef) -> str:

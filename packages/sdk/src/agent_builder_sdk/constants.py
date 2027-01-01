@@ -18,6 +18,9 @@ DEFAULT_SUBAGENT_EXCLUDED_TOOLS = [
     "delete_job_plan_step",
 ]
 
+# Sender of the queued turn that a submitted HITL task starts (HitlTaskProcessor).
+HITL_SUBMITTED_SENDER = "hitl_notification"
+
 # Terminal stop reasons that mean a guardrail blocked the turn. Bedrock surfaces these on the
 # result's stop_reason; in Strands 1.45 they are NOT exceptions or force-stops — the event loop
 # falls straight through to a normal EventLoopStopEvent (only max_tokens raises, only tool_use

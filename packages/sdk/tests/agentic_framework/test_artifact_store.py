@@ -18,7 +18,7 @@ from botocore.validate import validate_parameters
 from agent_builder_sdk.agentic_framework.api_model import CategoryType, Visibility
 from agent_builder_sdk.agentic_framework.artifact_store import ArtifactStore, artifact_file_name
 from agent_builder_sdk.agentic_framework.client_factory import PACKAGED_MODELS_DIR
-from agent_builder_sdk.errors import UserBaseAgentError
+from agent_builder_sdk.errors import InternalBaseAgentError, UserBaseAgentError
 from agent_builder_types import type_defs as abt
 from agent_builder_types.client import TransformAgenticServiceClient
 
@@ -521,6 +521,92 @@ class TestDownloadVisibility:
         artifact_store.client.create_artifact_download_url.assert_called_once_with(**expected)
         _assert_valid_request("CreateArtifactDownloadUrl", expected)
         mock_download.assert_called_once_with(response, "/tmp/a1.zip", is_managed_bucket=True)
+
+
+def _client_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "Fix storage"}}, "operation")
+
+
+class TestCreateDownloadUrl:
+    @pytest.mark.parametrize("visibility", [None, "INTERNAL", "EXTERNAL"])
+    def test_returns_the_service_response(
+        self, artifact_store: ArtifactStore, visibility: Optional[str]
+    ) -> None:
+        response = {"s3preSignedUrl": "https://u", "requestHeaders": {"h": ["v"]}}
+        artifact_store.client.create_artifact_download_url.return_value = response
+
+        assert artifact_store.create_download_url("a/b.zip", visibility=visibility) is response
+
+        expected = {
+            "artifactId": "a/b.zip",
+            "requestContext": artifact_store._create_request_context(),
+        }
+        if visibility is not None:
+            expected["visibility"] = visibility
+        artifact_store.client.create_artifact_download_url.assert_called_once_with(**expected)
+        _assert_valid_request("CreateArtifactDownloadUrl", expected)
+
+    def test_raises_the_service_error(self, artifact_store: ArtifactStore) -> None:
+        error = _client_error("ResourceNotFoundException")
+        artifact_store.client.create_artifact_download_url.side_effect = error
+        with pytest.raises(ClientError) as e:
+            artifact_store.create_download_url("a1")
+        assert e.value is error
+
+    def test_customer_config_error(self, artifact_store: ArtifactStore) -> None:
+        artifact_store.client.create_artifact_download_url.side_effect = _client_error(
+            "CustomerConfigurationException"
+        )
+        with pytest.raises(UserBaseAgentError) as e:
+            artifact_store.create_download_url("a1")
+        assert e.value.user_facing_message == "Fix storage"
+
+
+class TestFailedUploadArtifactId:
+    """The error of a failed upload names the artifact, so that a retry can reuse it."""
+
+    def _upload_error(self, store: ArtifactStore, **kwargs: Any) -> Exception:
+        reference = kwargs or {"category_type": "CUSTOMER_OUTPUT", "file_type": "PDF"}
+        with pytest.raises(Exception) as e:
+            store.upload_artifact(b"x", "digest", **reference)
+        return e.value
+
+    @pytest.mark.parametrize("step", ["get_artifact_metadata", "complete_artifact_upload"])
+    @pytest.mark.parametrize(
+        ["code", "error_type"],
+        [("ThrottlingException", ClientError), ("CustomerConfigurationException", UserBaseAgentError)],
+    )
+    def test_service_error_after_the_artifact_was_created(
+        self, uploading_store: ArtifactStore, step: str, code: str, error_type: type
+    ) -> None:
+        getattr(uploading_store.client, step).side_effect = _client_error(code)
+        with mock.patch(f"{_MODULE}.upload_from_presigned_url"):
+            error = self._upload_error(uploading_store)
+        assert type(error) is error_type
+        assert error.artifact_id == "a1"
+
+    def test_storage_error_has_the_id_and_the_http_status(
+        self, uploading_store: ArtifactStore
+    ) -> None:
+        reply = mock.Mock(status_code=403, text="<Error><Code>AccessDenied</Code></Error>")
+        with mock.patch("requests.Session.put", return_value=reply):
+            error = self._upload_error(uploading_store)
+        assert isinstance(error, InternalBaseAgentError)
+        assert (error.artifact_id, error.status_code) == ("a1", 403)
+
+    def test_no_id_when_no_artifact_was_created(self, artifact_store: ArtifactStore) -> None:
+        create = artifact_store.client.create_artifact_upload_url
+        create.side_effect = _client_error("CustomerConfigurationException")
+        assert self._upload_error(artifact_store).artifact_id is None
+        create.side_effect = _client_error("ThrottlingException")
+        assert getattr(self._upload_error(artifact_store), "artifact_id", None) is None
+
+    def test_a_new_version_names_the_artifact_it_was_for(
+        self, artifact_store: ArtifactStore
+    ) -> None:
+        create = artifact_store.client.create_artifact_upload_url
+        create.side_effect = _client_error("ThrottlingException")
+        assert self._upload_error(artifact_store, artifact_id="a0").artifact_id == "a0"
 
 
 class TestGetArtifactMetadata:
