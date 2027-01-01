@@ -29,11 +29,11 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
 }
 ```
 
-The agent types no model ID. It reads the SDK's default (`anthropic.claude-sonnet-5-5` at this
-commit) and adds the `us.` inference profile prefix, because Bedrock does not serve the bare ID
+The agent names no model. The SDK picks its default through the inference profile of the Region
+(`us.anthropic.claude-sonnet-5-5` in us-east-1), because Bedrock does not serve the bare ID there
 on demand (the developer guide says the same). No prompt holds the numbers in `chat`: only the
 agent's tool can give the first two, and the third needs both earlier answers. `logs` holds two
-SDK lines (the model ID that the agent passed, and the line the SDK writes only when it builds
+SDK lines (the model ID that the SDK picked, and the line the SDK writes only when it builds
 the Bedrock model from that ID), the SDK's line for a failed model call, and the Bedrock errors
 that this change is about. The run covers Sonnet 5.5 only: the Opus 5.5 default is in the
 evaluation tools, which a run does not install.
@@ -75,8 +75,8 @@ answer in at most four lines: name the default Bedrock model and cite the doc se
 
 Expected: the answer cites the developer guide passage "Default Bedrock Model" and names
 `us.anthropic.claude-sonnet-5-5`, and no Claude 4 model. The guide names Sonnet 5.5 only at the
-PR commit, so this also checks the PR's docs and search index. The SDK's factories default to
-the same model without the `us.` prefix; step 3 reads that default and adds the prefix.
+PR commit, so this also checks the PR's docs and search index. Step 3 checks that the
+SDK's factory picks the same ID.
 
 ## 3. Build the agent
 
@@ -91,9 +91,8 @@ fixed application inventory over several turns, on the SDK's default model.
 
 Fixed choices:
 - Create the orchestrator with the SDK's async agent factory. The agent runs on the SDK's default
-  model through its US inference profile: the agent's code reads the default of the factory's
-  model_id parameter with inspect and passes model_id="us." followed by that default. Pass no
-  model, create no BedrockModel, and type no model ID anywhere in the agent.
+  model: pass neither model nor model_id, create no BedrockModel, set no model in an environment
+  variable, and type no model ID anywhere in the agent.
 - One custom tool, migration_cost(application). It returns the cost in US dollars as an integer:
   the application's lines of code times the rate of its language. The rates are in the tool's
   body only, not in its docstring: Java 3, .NET 4, Node.js 2 dollars per line. Add no other tools
@@ -108,18 +107,17 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: build the agent the way the container's entrypoint
-does and show me the default of the factory's model_id parameter, the model ID that the agent's
-model object sends to Bedrock (from the model's own config, not the agent's model_id attribute;
-it must be "us." followed by the default), the model's tool list (it must hold migration_cost)
-and the result of migration_cost for each application. Do not build or deploy yet.
+Then run a local check with AWS_REGION=us-east-1 and no AWS calls: build the agent the way the
+container's entrypoint does and show me the model ID that the agent's model object sends to Bedrock
+(from the model's own config, not the agent's model_id attribute), the model's tool list (it must
+hold migration_cost) and the result of migration_cost for each application. Report what you see; do
+not add a model ID if one looks wrong. Do not build or deploy yet.
 ```
 
-Expected: the local check shows the default `anthropic.claude-sonnet-5-5`, the model ID
-`us.anthropic.claude-sonnet-5-5` from the model object, `migration_cost` in the tool list, and the
-costs 360000, 320000 and 90000. The agent's source types no model ID and passes no `model`, the
-rates are only in the tool's body, and the entrypoint calls `configure_logging()` before it starts
-the server.
+Expected: the local check shows the model ID `us.anthropic.claude-sonnet-5-5` from the model object,
+`migration_cost` in the tool list, and the costs 360000, 320000 and 90000. The agent's source types
+no model ID and passes neither `model` nor `model_id`, the rates are only in the tool's body, and
+the entrypoint calls `configure_logging()` before it starts the server.
 
 ## 4. Build the image and deploy it
 
