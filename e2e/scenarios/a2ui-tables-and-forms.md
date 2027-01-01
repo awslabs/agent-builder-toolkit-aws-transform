@@ -16,18 +16,19 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
   "workspace": "toolkit-pr-e2e",
   "job": "Sizing-Form-Demo",
   "chat": {
-    "imported-servers": {"has": ["needs a unique text or number in every row"],
-                         "lacks": ["has no key 'editor'"]},
+    "imported-servers": {"lacks": ["\"valueMap\"", "has no key 'editor'"]},
     "current-servers": {"has": ["\"component\": \"MultiStepForm\"", "\"valueMap\": {\"path\": \"/form/"],
                         "lacks": ["Error: fix all of these", "has no key 'editor'"]}
-  }
+  },
+  "logs": {"has": ["needs a unique text or number in every row"]}
 }
 ```
 
-Each `has` string comes from the SDK's `render_a2ui_surface` tool, not from a prompt: the first is
-the tool's error for two rows with the same row key, the others are parts of the block that the tool
-builds (the SDK replaces any copy that the model changed). Before this change the catalog has no
-editable column, so the tool answers both messages with `has no key 'editor'`.
+Each `has` string comes from the SDK's `render_a2ui_surface` tool, not from a prompt. The `chat` ones
+are parts of the block that the tool builds (the SDK replaces any copy that the model changed). The
+`logs` one is the tool's error for two rows with the same row key, which the agent logs, so the
+model does not have to repeat it. Before this change the catalog has no
+editable column: no row key is checked and no block holds a `valueMap`, so both checks fail.
 
 **Limit:** no check can fill in the form, because the web app draws a surface in a frame of its own
 and `chat` reads only the text of the job chat. So the form goes last, and the screenshot of the job
@@ -89,7 +90,8 @@ Fixed choices:
 - Create the orchestrator with create_default_async_orchestrator_with_subagent and
   enable_platform_skills=True, so the model gets the a2ui-rendering and a2ui-ux-patterns skills and
   the render_a2ui_surface and suggest_replies tools. Add no other tools and no MCP clients.
-- The entrypoint runs AgentRuntimeServer with delayed_timeout=3600.
+- The entrypoint calls the SDK's configure_logging() first, then runs AgentRuntimeServer with
+  delayed_timeout=3600.
 - BedrockModel "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config
   with read_timeout=900.
 - The system prompt holds two server lists. Current servers: web-01 with ID s-1 and db-01 with ID
@@ -97,13 +99,17 @@ Fixed choices:
   m7g.large and r7g.xlarge.
 - The system prompt says: this is a chat demo, so make no job plan, worklog or approval task. When
   the user asks for the sizing form of a list, first read the a2ui-rendering skill, then call
-  render_a2ui_surface once, with surface ID "server-sizes" and a form in two steps. Step one is a
+  render_a2ui_surface with surface ID "server-sizes" and a form in two steps. Step one is a
   table of that list, with the columns Server and Target size. Target size is an editable column
   with a dropdown of the sizes that may stay empty, and the row key is the server ID. Step two is an email
-  field. Use the lists as they are: never check, change or leave out a server or an ID, and never
-  call render_a2ui_surface again in the same turn. When it returns a block, copy it unchanged into
-  the reply. When it returns text that starts with "Error:", reply with that text unchanged and
-  nothing else. Attach no reply suggestions.
+  field. Use the lists as they are: never check, change or leave out a server or an ID. When the tool
+  returns a block, copy it unchanged into the reply. When it returns an error about a component
+  property, correct that property and call it again, at most three times in one turn. When the only
+  error left is about the server IDs, do not call it again: tell the user in one sentence what is
+  wrong with the list. Attach no reply suggestions.
+- After it builds the orchestrator, the factory adds a callback for the Strands AfterToolCallEvent to
+  it. When the result of render_a2ui_surface starts with "Error:", the callback logs the whole text
+  at INFO as one line, with each line break replaced by a space. It changes nothing in the result.
 - Do not write names of component properties in the system prompt: the model must take them from the
   skill.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
@@ -117,13 +123,15 @@ that no request can leave. It writes only in the agent folder or /tmp. Do not pr
 Build the agent the way the container's entrypoint does, and check that the model's tool list holds
 render_a2ui_surface and suggest_replies and that both A2UI skills are loaded. Then call
 render_a2ui_surface twice with the form of the system prompt, written the way the skill says: once
-with the current servers and once with the imported servers. Show me both results. Do not build or
-deploy yet.
+with the current servers and once with the imported servers. Show me both results and the line that
+the callback logs for an error result. Do not build or deploy yet.
 ```
 
 Expected: the tool list holds both tools and both skills are loaded. The first call returns one
 `atx-a2ui` fenced block, and the second returns an `Error:` that says that the row key is not unique.
-At the base commit both calls return an error that says that the column has no key `editor`.
+The callback logs that text as one line.
+At the base commit both calls with this form return an error that says that the column has no key
+`editor`.
 
 ## 4. Build the image and deploy it
 
@@ -201,8 +209,9 @@ is not the answer: wait for the next one.
 Show me the sizing form for the imported servers.
 ```
 
-Expected (`chat` check): the reply is the tool's error that the row key is not unique. Two rows with
-one key would write to the same value, so the SDK refuses the form.
+Expected: the reply shows no form (`chat` check), and the agent's log holds the tool's error that the
+row key is not unique (`logs` check). Two rows with one key would write to the same value, so the SDK
+refuses the form.
 
 ```web current-servers
 Now show me the sizing form for the current servers.
