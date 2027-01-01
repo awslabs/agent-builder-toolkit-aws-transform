@@ -10,7 +10,7 @@ runner (see `e2e/README.md`).
 {
   "id": "message-handling",
   "title": "Chips stay with their own reply, and a redelivered message runs one turn",
-  "pr": 999999,
+  "pr": 167,
   "agent": "msghandl-",
   "chat_label": "Message Handling Demo",
   "workspace": "toolkit-pr-e2e",
