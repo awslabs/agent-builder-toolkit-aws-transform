@@ -13,6 +13,7 @@ from agent_builder_sdk.agent_factory import (
     create_default_async_subagent,
     create_default_subagent,
 )
+from agent_builder_sdk.bedrock_model_factory import BedrockModelFactory, resolve_model_id
 from agent_builder_sdk.logging_config import configure_logging
 from agent_builder_sdk.server.agent_runtime_server import AgentRuntimeServer
 from agent_builder_sdk.streaming.config import StreamingConfig
@@ -33,8 +34,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     parser.add_argument(
         "--model-id",
-        default="anthropic.claude-sonnet-5-5",
-        help="Bedrock model ID to use",
+        help="Bedrock model ID to use (default: ATX_MODEL_ID, else the default model in --region)",
     )
 
     parser.add_argument(
@@ -101,6 +101,9 @@ def main():
         return factory(
             mcp_client=mcp_client,
             system_prompt=get_prompt_with_name("test_subagent_prompt"),
+            model=BedrockModelFactory.create_with_shared_capacity_role(
+                model_id=resolve_model_id(args.model_id, args.region), region_name=args.region
+            ),
         )
 
     # Passing a StreamingConfig opts into streaming; None (no --concurrent-streaming) leaves it off.

@@ -23,6 +23,7 @@ from agent_builder_sdk._auth_token_refresher import (
     get_default_auth_token_file_path,
 )
 from agent_builder_sdk.agentic_framework.agent_lifecycle import initialize_agent_instance
+from agent_builder_sdk.bedrock_model_factory import resolve_model_id
 from agent_builder_sdk.cli import (
     cleanup_process_safely,
     run_api_server_sync,
@@ -125,7 +126,7 @@ class BaseAgentServer:
         custom_tools: Optional[List[Any]] = None,
         custom_mcp_clients: Optional[List[MCPClient]] = None,
         agent_lifecycle_hooks: Optional[List[HookProvider]] = None,
-        model_id: str = "anthropic.claude-sonnet-5-5",
+        model_id: Optional[str] = None,
         agent_evaluation_card: Optional[EvaluationCard] = None,
         agent_config_override: Dict[str, Any] = {},
     ):
@@ -137,7 +138,8 @@ class BaseAgentServer:
             custom_tools: List of tool objects to make available to the agent
             custom_mcp_clients: List of mcp clients to make available to the agent
             agent_lifecycle_hooks: List of hook providers (see Strands SDK documentation)
-            model_id: Bedrock model identifier to use for the agent
+            model_id: Bedrock model ID, inference profile ID or ARN, used as given. Default:
+                ATX_MODEL_ID, else the SDK's default model in the agent's Region
             agent_evaluation_card: Evaluation configuration, used to run evaluation at the end of each agent execution.
             agent_config_override: List of overrides for agent configuration (uses default values otherwise)
         """
@@ -149,7 +151,6 @@ class BaseAgentServer:
         self.custom_tools = custom_tools or []
         self.custom_mcp_clients = custom_mcp_clients or []
         self.agent_lifecycle_hooks = agent_lifecycle_hooks
-        self.model_id = model_id
         self.agent_evaluation_card = agent_evaluation_card
 
         # Validate required environment variables
@@ -159,6 +160,9 @@ class BaseAgentServer:
         # Setup agent configuration overrides
         logger.info("Setting up agent configuration")
         self.agent_config: Dict[str, Any] = self._setup_agent_configuration(agent_config_override)
+        self.model_id = resolve_model_id(
+            model_id, self.agent_config[AgentConfiguration.AWS_REGION.value]
+        )
 
         # Setup auto token refresher
         logger.info("Setting up auto token refresher")

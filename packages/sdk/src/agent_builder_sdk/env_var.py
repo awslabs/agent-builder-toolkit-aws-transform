@@ -30,6 +30,10 @@ ENV_KEY_USE_EXTERNAL_AGENTIC_API = "USE_EXTERNAL_AGENTIC_API"
 ENV_KEY_DISABLE_PROD_BEDROCK_CAPACITY_FLAG = "DISABLE_PROD_BEDROCK_CAPACITY"
 ENV_KEY_DISABLE_MCP_USAGE_FLAG = "DISABLE_MCP_USAGE"
 
+# Replace the default model ID and the output token limit without a new build.
+ENV_KEY_MODEL_ID = "ATX_MODEL_ID"
+ENV_KEY_MAX_TOKENS = "ATX_MAX_TOKENS"
+
 # Opt-in multi-checkpoint retention. Unset keeps single-checkpoint (overwrite) behavior.
 ENV_KEY_MAX_CHECKPOINTS = "ATX_MAX_CHECKPOINTS"
 # Cap on retained checkpoints so the newest N fetch stays within one list page and the job quota.
@@ -276,6 +280,21 @@ def is_external_agentic_api_enabled() -> bool:
         logger.info("Using external agentic api")
         return True
     return False
+
+
+def get_max_tokens() -> Optional[int]:
+    """Output token limit of a model call, or None when unset or not a positive integer."""
+    raw = os.getenv(ENV_KEY_MAX_TOKENS, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        logger.warning(f"Ignoring {ENV_KEY_MAX_TOKENS}, not a positive integer: {raw!r}")
+        return None
+    return value
 
 
 def get_max_checkpoints() -> Optional[int]:

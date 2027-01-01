@@ -76,3 +76,9 @@ def response_metadata() -> abt.ResponseMetadataTypeDef:
     return abt.ResponseMetadataTypeDef(
         RequestId="1", HostId="2", HTTPStatusCode=200, HTTPHeaders={}, RetryAttempts=0
     )
+
+
+@pytest.fixture(autouse=True)
+def no_model_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ATX_MODEL_ID", "ATX_MAX_TOKENS", "BEDROCK_SHARED_CAPACITY_ROLE_ARN"):
+        monkeypatch.delenv(name, raising=False)

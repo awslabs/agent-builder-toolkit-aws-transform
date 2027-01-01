@@ -90,8 +90,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     parser.add_argument(
         "--model_id",
-        default="anthropic.claude-sonnet-5-5",
-        help="Bedrock model ID to use",
+        help="Bedrock model ID to use (default: ATX_MODEL_ID, else the default model in --region)",
     )
 
     parser.add_argument(

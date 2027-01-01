@@ -28,7 +28,7 @@ from strands.hooks import HookCallback, HookProvider
 from strands.models.model import Model
 from strands.tools.mcp import MCPClient
 
-from agent_builder_sdk.bedrock_model_factory import BedrockModelFactory
+from agent_builder_sdk.bedrock_model_factory import BedrockModelFactory, resolve_model_id
 from agent_builder_sdk.constants import DEFAULT_SUBAGENT_EXCLUDED_TOOLS
 from agent_builder_sdk.custom_types.orchestrator_agent_types import (
     ConversationContext,
@@ -59,7 +59,7 @@ class _BaseSubagent(StrandsAgent):
         excluded_tool_names: Optional[Set[str]] = None,
         excluded_mcp_tool_names: Optional[Set[str]] = None,
         region_name: str = "us-east-1",
-        model_id: str = "anthropic.claude-sonnet-5-5",
+        model_id: Optional[str] = None,
         model: Union[Model, str, None] = None,
         metrics_config: Optional[MetricsConfig] = None,
         **kwargs,
@@ -77,10 +77,14 @@ class _BaseSubagent(StrandsAgent):
             excluded_tool_names: Set of tool names (both mcp and custom) to exclude (defaults to DEFAULT_SUBAGENT_EXCLUDED_TOOLS)
             excluded_mcp_tool_names: Optional set of mcp tool names to exclude
             region_name: AWS region for Bedrock (ignored if model is provided)
-            model_id: Bedrock model identifier (ignored if model is provided)
+            model_id: Bedrock model ID, inference profile ID or ARN, used as given (ignored if
+                model is provided). Default: ATX_MODEL_ID, else the SDK's default model in
+                region_name
             model: Optional Strands Model instance or model ID string (takes precedence over model_id)
             metrics_enabled: Whether to emit CloudWatch metrics (default: False)
         """
+
+        model_id = resolve_model_id(model_id, region_name)
 
         # Store configuration
         self.excluded_tool_names = excluded_tool_names or set(DEFAULT_SUBAGENT_EXCLUDED_TOOLS)
@@ -197,7 +201,7 @@ class BaseSubagent(_BaseSubagent, BaseAgent[Union[str, ProcessMessageRequest], A
 
             agent = BaseSubagent(
                 system_prompt="You are a helpful assistant.",
-                model_id="anthropic.claude-sonnet-5-5"
+                model_id="us.anthropic.claude-sonnet-5-5"
             )
             result = agent.process_message("Hello, how can you help me?")
             print(result.message)
