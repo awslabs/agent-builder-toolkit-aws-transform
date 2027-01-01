@@ -9,7 +9,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 {
   "id": "sandbox-tools",
   "title": "An agent runs Python on a file in a sandbox",
-  "pr": 999999,
+  "pr": 174,
   "agent": "sandbox-",
   "chat_label": "Sandbox Tools Demo",
   "workspace": "toolkit-pr-e2e",
