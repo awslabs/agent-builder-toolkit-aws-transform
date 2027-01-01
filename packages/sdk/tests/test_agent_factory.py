@@ -975,6 +975,25 @@ class TestOrchestratorOptions:
         mock_skills.assert_called_once_with(skills=[source])
         assert mock_orchestrator.call_args.kwargs["plugins"] == [mock_skills.return_value]
 
+    @mock.patch("agent_builder_sdk.agent_factory.AsyncBaseOrchestrator")
+    def test_shell_flag(self, mock_orchestrator: mock.Mock, tmp_path: Path) -> None:
+        def tools(**flags: Any) -> dict[str, str]:
+            create_default_async_orchestrator_with_subagent(
+                "task", model=mock.Mock(), storage_dir=str(tmp_path), **flags
+            )
+            custom_tools = mock_orchestrator.call_args.kwargs["custom_tools"]
+            return {
+                t.tool_name: t.tool_spec["description"]
+                for t in custom_tools
+                if hasattr(t, "tool_name")
+            }
+
+        default = tools()
+        with_shell = tools(enable_shell=True)
+        assert "execute_shell" not in default
+        assert set(with_shell) == {*default, "execute_shell"}
+        assert f" {Path('/tmp/agent_files').resolve()}" in with_shell["execute_shell"]
+
 
 # The released (1.1.0) positional order of each orchestrator factory. New parameters go after these, so a
 # caller passing arguments by position keeps binding them to the same names.
@@ -1017,7 +1036,10 @@ def test_factory_keeps_its_positional_parameter_order(name):
     parameters = inspect.signature(factories[name]).parameters
     params = list(parameters)
     assert params[: len(_V1_POSITIONAL[name])] == _V1_POSITIONAL[name]
-    assert params[-1] == "enable_transient_retry"
+    added = []
+    if name == "create_default_async_orchestrator_with_subagent":
+        added = ["enable_shell"]
+    assert params[-1 - len(added) :] == ["enable_transient_retry", *added]
     assert parameters["enable_transient_retry"].default is True
 
 

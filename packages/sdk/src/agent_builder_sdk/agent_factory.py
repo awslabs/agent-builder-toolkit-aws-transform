@@ -143,6 +143,7 @@ def _create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     enable_transient_retry: bool = True,
+    enable_shell: bool = False,
 ) -> OrchestratorT:
     logger.info("Creating default orchestrator with full feature set")
 
@@ -201,6 +202,11 @@ def _create_default_orchestrator(
 
         custom_tools.append(python_repl)
         logger.info("Added experimental python_repl tool to orchestrator")
+
+    if enable_shell:
+        from agent_builder_sdk.experimental.shell_execution import create_shell_tool
+
+        custom_tools.append(create_shell_tool())
 
     # Add any additional custom tools provided by caller
     if additional_custom_tools:
@@ -507,6 +513,7 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    enable_shell: bool = False,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -570,6 +577,8 @@ def create_default_async_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_shell: Add the experimental execute_shell tool: read-only programs (grep, find, tar
+            -t and others) on the files in /tmp/agent_files, with no access outside that folder.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -611,6 +620,7 @@ def create_default_async_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_shell=enable_shell,
     )
 
 
