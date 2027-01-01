@@ -9,7 +9,7 @@ Placeholders in `{braces}` are filled by the runner (see `e2e/README.md`).
 {
   "id": "s3-connector-skill",
   "title": "An agent knows the rules of a customer's S3 bucket",
-  "pr": 999999,
+  "pr": 163,
   "agent": "bucketrules-",
   "chat_label": "Bucket Rules Demo",
   "workspace": "toolkit-pr-e2e",
