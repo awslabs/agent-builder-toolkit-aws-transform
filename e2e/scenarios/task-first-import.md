@@ -75,8 +75,8 @@ Fixed choices:
   "first imports: <passed> passed, <failed> failed" with the two counts, then for each failed
   import one line with the last line of its stderr.
 - The system prompt says: when the user asks for the import check, call first_import_check and
-  reply with the text it returns, unchanged. Never make up a result; if the tool fails, show its
-  error.
+  reply with the text it returns, unchanged, in a code block. Never make up a result; if the tool
+  fails, show its error.
 - The entrypoint calls the SDK's configure_logging() first, then runs AgentRuntimeServer with
   delayed_timeout=3600.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
