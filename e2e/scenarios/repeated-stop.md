@@ -10,7 +10,7 @@ an AWS Transform job. Every prompt below is typed verbatim by the simulated buil
 {
   "id": "repeated-stop",
   "title": "A repeated stop makes one final checkpoint and reaches every live subagent",
-  "pr": 999999,
+  "pr": 172,
   "agent": "stoponce-",
   "chat_label": "Stop Once Demo",
   "workspace": "toolkit-pr-e2e",
