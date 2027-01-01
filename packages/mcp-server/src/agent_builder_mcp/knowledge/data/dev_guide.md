@@ -674,9 +674,32 @@ Minimal IAM user/role policy:
 }
 ```
 
-Default Bedrock Model: us.anthropic.claude-sonnet-5-5
+Default Bedrock Model: Claude Sonnet 5.5, through the inference profile of your Region. In us-east-1 that is us.anthropic.claude-sonnet-5-5.
 
-IMPORTANT: Always use cross-region inference profile IDs (prefixed with "us.") instead of raw model IDs when calling Bedrock. Raw model IDs like "anthropic.claude-sonnet-5-5" will fail with "Invocation with on-demand throughput isn't supported". Use "us.anthropic.claude-sonnet-5-5" instead.
+IMPORTANT: When you name a model yourself, use an inference profile ID. In almost every Region a raw model ID like "anthropic.claude-sonnet-5-5" fails with "Invocation with on-demand throughput isn't supported". A profile with a geography prefix such as "us." works only from the Regions of that geography.
+
+#### Choose the Model
+
+The SDK takes the first of these that is set:
+
+1. The argument: `model` or `model_id` of a `create_default_*` factory (the subagent factories have only `model`), of `BaseOrchestrator` or of `BaseSubagent`. The SDK does not change the ID that you give: a model ID, an inference profile ID or an ARN.
+2. The environment variable `ATX_MODEL_ID`.
+3. Claude Sonnet 5.5 in the Region of the Bedrock client. The factories take it from `AWS_REGION`, the classes from `region_name`.
+
+| Region | Default model ID |
+|---|---|
+| `us-east-1`, `us-east-2`, `us-west-1`, `us-west-2` | `us.anthropic.claude-sonnet-5-5` |
+| `us-gov-east-1`, `us-gov-west-1` | `us-gov.anthropic.claude-sonnet-5-5` |
+| `ca-central-1`, `ca-west-1` | `ca.anthropic.claude-sonnet-5-5` |
+| `eu-*`, except `eu-west-2` | `eu.anthropic.claude-sonnet-5-5` |
+| `eu-west-2` | `anthropic.claude-sonnet-5-5`, processed in the Region |
+| `ap-northeast-1`, `ap-northeast-3` | `jp.anthropic.claude-sonnet-5-5` |
+| `ap-southeast-2`, `ap-southeast-4` | `au.anthropic.claude-sonnet-5-5` |
+| Any other | `global.anthropic.claude-sonnet-5-5` |
+
+The `global.` profile can process a request in any commercial Region. If your data must stay in one geography and your Region gets `global.`, set a model that meets that rule. The role of the agent needs `bedrock:InvokeModelWithResponseStream` on the inference profile and on the foundation model in each Region that the profile can use, see [Geographic cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/geographic-cross-region-inference.html). For `global.`, it also needs `arn:aws:bedrock:::foundation-model/<model>`, for which `aws:RequestedRegion` is `unspecified`, see [Global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html). The runtime role policies in this guide name `us-east-1`: put your Region there.
+
+`ATX_MAX_TOKENS` sets the output token limit of each model call. A value that is not a positive integer is ignored with a warning. Set both variables in the environment of the deployed runtime, for example with the AgentCore `UpdateAgentRuntime` API, to change them without a new image. Neither has an effect on a `model` that you pass.
 
 NOTE: When adding permissions for transform-agents using the IAM console, it may show an Error indicating Invalid Service in Action (sample image below). This is because the service is not yet a public AWS Service. This is not a blocker, and clicking the Next should create the IAM policy.
 
@@ -2997,6 +3020,8 @@ export AWS_REGION=us-west-2                        # AWS region for Bedrock
 
 ```bash
 # Optional Bedrock configs
+export ATX_MODEL_ID=us.anthropic.claude-opus-5-5  # Replaces the default model, see Choose the Model
+export ATX_MAX_TOKENS=16000                        # Output token limit of each model call
 export BEDROCK_GUARDRAIL_ID=27brr38ufca0           # Bedrock guardrail ID
 export BEDROCK_GUARDRAIL_VERSION=1                 # Guardrail version
 ```

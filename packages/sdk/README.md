@@ -90,6 +90,8 @@ if __name__ == "__main__":
     main()
 ```
 
+**Model**: Without a `model` or `model_id`, an agent uses Claude Sonnet 5.5 through the Bedrock inference profile of its Region: `us.` in the US, `eu.` in the `eu-*` Regions (except `eu-west-2`, which uses the model in the Region), `ca.`, `jp.` or `au.` where there is one, else `global.`, which can process a request in any commercial Region. Set `ATX_MODEL_ID` in the environment to replace that default and `ATX_MAX_TOKENS` to set the output token limit, without a new build. An ID that you pass wins and is used as given. The developer guide has the table of Regions ("Choose the Model").
+
 **Base guardrails**: Set `with_base_guardrails=True` to enable built-in system prompt protections that:
 
 - Decline job / job plan / artifact / workspace deletion requests

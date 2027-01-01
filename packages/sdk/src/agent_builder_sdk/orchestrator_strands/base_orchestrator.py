@@ -40,7 +40,7 @@ from strands.models.model import Model
 from strands.tools.mcp import MCPClient
 from strands.types.content import Messages
 
-from agent_builder_sdk.bedrock_model_factory import BedrockModelFactory
+from agent_builder_sdk.bedrock_model_factory import BedrockModelFactory, resolve_model_id
 from agent_builder_sdk.custom_types.orchestrator_agent_types import ProcessMessageRequest
 from agent_builder_sdk.interfaces import AsyncBaseAgent, BaseAgent, StreamingCapable
 from agent_builder_sdk.locale_utils import get_locale_instruction
@@ -121,7 +121,7 @@ class _BaseOrchestrator(StrandsAgent):
         excluded_tool_names: Optional[Set[str]] = None,
         excluded_mcp_tool_names: Optional[Set[str]] = None,
         region_name: str = "us-east-1",
-        model_id: str = "anthropic.claude-sonnet-5-5",
+        model_id: Optional[str] = None,
         model: Union[Model, str, None] = None,
         boto_client_config: Optional[BotocoreConfig] = None,
         evaluation_card: Optional[EvaluationCard] = None,
@@ -151,7 +151,9 @@ class _BaseOrchestrator(StrandsAgent):
             excluded_tool_names: Optional set of tool names (both mcp and custom) to exclude
             excluded_mcp_tool_names: Optional set of mcp tool names to exclude
             region_name: AWS region name for Bedrock (ignored if model is provided)
-            model_id: Bedrock model identifier (ignored if model is provided)
+            model_id: Bedrock model ID, inference profile ID or ARN, used as given (ignored if
+                model is provided). Default: ATX_MODEL_ID, else the SDK's default model in
+                region_name
             model: Optional Strands Model instance or model ID string (takes precedence over model_id)
             boto_client_config: Optional botocore Config for the Bedrock-Runtime client, forwarded
                 to Strands' BedrockModel (ignored if ``model`` is provided). Defaults to None.
@@ -186,6 +188,8 @@ class _BaseOrchestrator(StrandsAgent):
             locale_instruction = get_locale_instruction(locale)
             if locale_instruction:
                 system_prompt = f"{system_prompt}\n{locale_instruction}"
+
+        model_id = resolve_model_id(model_id, region_name)
 
         # Store configuration
         self.excluded_tool_names = excluded_tool_names
@@ -404,7 +408,7 @@ class BaseOrchestrator(_BaseOrchestrator, BaseAgent[ProcessMessageRequest, Agent
 
             orchestrator = BaseOrchestrator(
                 system_prompt="You are an orchestrator managing multiple agents.",
-                model_id="anthropic.claude-sonnet-5-5"
+                model_id="us.anthropic.claude-sonnet-5-5"
             )
 
             request = ProcessMessageRequest(

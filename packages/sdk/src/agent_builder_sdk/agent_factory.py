@@ -126,7 +126,7 @@ def _create_default_orchestrator(
     *,
     with_subagent: bool = False,
     additional_custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-5-5",
+    model_id: Optional[str] = None,
     model: Union[Model, str, None] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     with_base_guardrails: bool = False,
@@ -287,7 +287,7 @@ def create_default_orchestrator(
     storage_dir: str = "/tmp/orchestrator_agent",
     system_prompt: Optional[str] = None,
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-5-5",
+    model_id: Optional[str] = None,
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     trace_attributes: Optional[dict[str, Any]] = None,
@@ -315,7 +315,8 @@ def create_default_orchestrator(
         storage_dir: Directory for agent data storage
         system_prompt: Custom system prompt, defaults to test_orchestrator_prompt
         custom_tools: Optional list of additional custom tools to add to the orchestrator
-        model_id: Optional model ID for Bedrock inference
+        model_id: Optional Bedrock model ID, inference profile ID or ARN, used as given.
+            Default: ATX_MODEL_ID, else the SDK's default model in the AWS_REGION Region
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         enable_transient_retry: Retry transient model failures (read timeouts, dropped
@@ -357,7 +358,7 @@ def create_default_async_orchestrator(
     storage_dir: str = "/tmp/orchestrator_agent",
     system_prompt: Optional[str] = None,
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-5-5",
+    model_id: Optional[str] = None,
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     metrics_config: Optional[MetricsConfig] = None,
@@ -380,7 +381,8 @@ def create_default_async_orchestrator(
         storage_dir: Directory for agent data storage
         system_prompt: Custom system prompt, defaults to test_orchestrator_prompt
         custom_tools: Optional list of additional custom tools to add to the orchestrator
-        model_id: Optional model ID for Bedrock inference
+        model_id: Optional Bedrock model ID, inference profile ID or ARN, used as given.
+            Default: ATX_MODEL_ID, else the SDK's default model in the AWS_REGION Region
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         enable_transient_retry: Retry transient model failures (read timeouts, dropped
@@ -421,7 +423,7 @@ def create_default_orchestrator_with_subagent(
     mcp_client: Optional[MCPClient] = None,
     storage_dir: str = "/tmp/orchestrator_agent",
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-5-5",
+    model_id: Optional[str] = None,
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     metrics_config: Optional[MetricsConfig] = None,
@@ -448,7 +450,8 @@ def create_default_orchestrator_with_subagent(
         storage_dir: Directory for agent data storage
         system_prompt: Custom system prompt, defaults to test_orchestrator_prompt
         custom_tools: Optional list of additional custom tools to add to the orchestrator
-        model_id: Optional model ID for Bedrock inference
+        model_id: Optional Bedrock model ID, inference profile ID or ARN, used as given.
+            Default: ATX_MODEL_ID, else the SDK's default model in the AWS_REGION Region
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         metrics_config: Optional MetricsConfig for CloudWatch metrics (default: disabled)
         enable_transient_retry: Retry transient model failures (read timeouts, dropped
@@ -490,7 +493,7 @@ def create_default_async_orchestrator_with_subagent(
     mcp_client: Optional[MCPClient] = None,
     storage_dir: str = "/tmp/orchestrator_agent",
     custom_tools: Optional[list[Any]] = None,
-    model_id: str = "anthropic.claude-sonnet-5-5",
+    model_id: Optional[str] = None,
     model: Union[Model, str, None] = None,
     with_base_guardrails: bool = False,
     trace_attributes: Optional[dict[str, Any]] = None,
@@ -524,7 +527,8 @@ def create_default_async_orchestrator_with_subagent(
         mcp_client: Optional MCP client for tool integration
         storage_dir: Directory for agent data storage
         custom_tools: Optional list of additional custom tools to add to the orchestrator
-        model_id: Optional model ID for Bedrock inference
+        model_id: Optional Bedrock model ID, inference profile ID or ARN, used as given.
+            Default: ATX_MODEL_ID, else the SDK's default model in the AWS_REGION Region
         model: Optional Strands Model instance or model ID string (takes precedence over model_id)
         with_base_guardrails: Whether to add base guardrail prompts
         trace_attributes: Optional trace attributes for observability
