@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-from unittest.mock import create_autospec
+import os
+from unittest.mock import create_autospec, patch
 
 import pytest
 from strands.agent import AgentResult
@@ -16,6 +17,13 @@ from agent_builder_sdk.orchestrator_strands.conversation.repository import (
 )
 from agent_builder_sdk.utils import A2A_SOURCE_INFORMATION_EXT
 from agent_builder_types import type_defs as abt
+
+
+@pytest.fixture(autouse=True)
+def _restore_environ():
+    """The CLI, auth and server code sets os.environ; do not let it reach the next test."""
+    with patch.dict(os.environ):
+        yield
 
 
 @pytest.fixture
