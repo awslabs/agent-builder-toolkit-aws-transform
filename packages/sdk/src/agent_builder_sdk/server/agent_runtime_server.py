@@ -157,7 +157,8 @@ class AgentRuntimeServer(BaseServer):
         Args:
             agent_factory: Factory function for creating custom agents (required). A sync factory runs
                 in a worker thread, so ``asyncio.get_running_loop()`` fails in it; use an async
-                factory if it needs the event loop.
+                factory if it needs the event loop. A factory that names a ``locale`` parameter
+                gets the user's locale, when the platform sent one.
             host: Server host address
             port: Server port
             storage_dir: Base directory for all agent runtime data
@@ -898,18 +899,22 @@ class AgentRuntimeServer(BaseServer):
         """Like _create_agent but with an explicit per-user storage_dir. A sync factory runs in a
         worker thread: it lists MCP tools and creates model clients, which on the event loop would
         stall /ping and every live stream."""
+        # A subclass may already set its own locale in _get_agent_params.
+        locale_params = {} if "locale" in agent_params else self._locale_params(self.agent_factory)
         if self._is_async_factory(self.agent_factory):
             async_factory = cast(AsyncAgentFactory, self.agent_factory)
-            return await async_factory(mcp_client, storage_dir, **agent_params)
+            return await async_factory(mcp_client, storage_dir, **agent_params, **locale_params)
         else:
             if self._factory_accepts_kwargs(self.agent_factory):
                 sync_factory = cast(SyncAgentFactory, self.agent_factory)
                 build: Callable[[], AnyBaseAgent] = functools.partial(
-                    sync_factory, mcp_client, storage_dir, **agent_params
+                    sync_factory, mcp_client, storage_dir, **agent_params, **locale_params
                 )
             else:
                 sync_factory_no_kwargs = cast(SyncAgentFactoryNoKwargs, self.agent_factory)
-                build = functools.partial(sync_factory_no_kwargs, mcp_client, storage_dir)
+                build = functools.partial(
+                    sync_factory_no_kwargs, mcp_client, storage_dir, **locale_params
+                )
             # Run in a copy of the caller's context, as asyncio.to_thread does, so ContextVars the
             # factory reads (e.g. the request context) are still set.
             loop = asyncio.get_running_loop()

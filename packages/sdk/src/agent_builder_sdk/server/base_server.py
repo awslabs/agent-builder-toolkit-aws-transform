@@ -4,6 +4,8 @@
 Abstract base server interface.
 """
 
+import functools
+import inspect
 import json
 import logging
 import os
@@ -11,7 +13,7 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Optional
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, Mapping, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -87,6 +89,36 @@ class BaseServer(ABC):
     async def _cleanup(self) -> None:
         """Cleanup all components during shutdown - (optional)"""
         pass
+
+    def _locale_params(self, agent_factory: Callable[..., Any]) -> Dict[str, str]:
+        """Return the user's locale as a keyword argument for ``agent_factory``, or nothing when
+        no locale is set or the factory does not take one.
+
+        Only the signature that the server calls counts, not that of a function inside a
+        ``functools.wraps`` wrapper: the wrapper may not pass the argument on."""
+        locale = self.context.locale if self.context else None
+        if not locale or not isinstance(locale, str):
+            return {}
+        try:
+            parameters: Mapping[str, inspect.Parameter] = inspect.signature(
+                agent_factory, follow_wrapped=False
+            ).parameters
+        except ValueError:  # no readable signature, for example functools.lru_cache
+            parameters = {}
+        pinned = isinstance(agent_factory, functools.partial) and "locale" in agent_factory.keywords
+        if (
+            "locale" in parameters
+            and parameters["locale"].kind
+            in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            and not pinned
+        ):
+            return {"locale": locale}
+        logger.info(
+            "The agent factory does not take a 'locale' argument, so it does not get the user's "
+            "locale %s",
+            locale,
+        )
+        return {}
 
     @abstractmethod
     def start(self) -> None:
