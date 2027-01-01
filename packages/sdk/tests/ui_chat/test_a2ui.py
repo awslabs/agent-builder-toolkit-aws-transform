@@ -4,6 +4,7 @@
 
 import json
 import logging
+import re
 import textwrap
 from types import SimpleNamespace
 
@@ -169,7 +170,7 @@ def test_table_columns_must_use_the_catalog_keys():
     rows = [{"name": "payments-api"}]
     bad = {"component": "Table", "items": rows, "columnDefinitions": [{"id": "name", "header": "Name", "key": "name"}]}
     assert _issues(bad) == [
-        "root: Table.columnDefinitions[0] has no key 'key' (allowed: field, header, id, sortType, sortable)",
+        "root: Table.columnDefinitions[0] has no key 'key' (allowed: editor, field, header, id, sortType, sortable)",
         "root: Table.columnDefinitions[0] is missing 'field'",
     ]
     good = {"component": "Table", "items": rows, "columnDefinitions": [{"id": "name", "header": "Name", "field": "name"}]}
@@ -251,6 +252,110 @@ def test_optional_item_keys_may_be_left_out():
 )
 def test_accepts_the_forms_the_catalog_and_the_docs_give(tree, data_model):
     assert build_a2ui_messages("s", tree, data_model)
+
+
+SERVERS = [{"id": "web-01", "name": "Web"}, {"id": "db-01", "name": "Database"}]
+SIZES = [{"value": "m7g.large", "label": "m7g.large"}]
+
+
+def _editable(rows=SERVERS, editor=None, **props):
+    """A Table whose second column is an editor, with ``editor`` over the keys of a valid one."""
+    editor = {"type": "input", "valueMap": {"path": "/form/sizes"}, **(editor or {})}
+    columns = [{"id": "name", "header": "Server", "field": "name"}, {"id": "size", "header": "Size", "field": "size", "editor": editor}]
+    return {"component": "Table", "trackBy": "id", "columnDefinitions": columns, "items": rows, **props}
+
+
+@pytest.mark.parametrize(
+    ("tree", "data_model"),
+    [
+        (_editable(), {"form": {"sizes": {}}}),
+        (_editable(showValidation={"path": "/__showValidation"}, variant="full-page", stickyHeader=True, editor={
+            "type": "select", "options": {"path": "/data/sizes"}, "required": True, "placeholder": "Choose a size",
+            "filteringType": "auto", "disabled": {"path": "/data/locked"}, "disabledField": "retired",
+            "errorText": "Choose a size", "ariaLabelTemplate": "Size for {{name}}"}),
+         {"form": {"sizes": {"web-01": "m7g.large"}}, "data": {"sizes": SIZES, "locked": False}}),
+        (_editable(editor={"type": "select", "options": SIZES}), {"form": {"sizes": {}}}),
+        (_editable(editor={"inputType": "number", "placeholder": None}), {"form": {"sizes": {}}}),
+        # The row key is trackBy, else selectionValueField, else the field of the first column. It may be a number.
+        (_editable([{"name": "a", "id": 1}, {"name": "a", "id": 2}], trackBy=None, selectionValueField="id"), {"form": {"sizes": {}}}),
+        (_editable([{"name": "a"}, {"name": "b"}], trackBy=None), {"form": {"sizes": {}}}),
+        # Rows that are not loaded yet have no keys to check.
+        (_editable({"path": "/data/servers"}), {"form": {"sizes": {}}, "data": {"servers": None}}),
+        # No row needs the field of an editable column, also when no other column shows a row field.
+        (_editable([{"id": "a"}], columnDefinitions=[{"id": "size", "header": "Size", "field": "size", "editor": {
+            "type": "input", "valueMap": {"path": "/form/sizes"}}}]), {"form": {"sizes": {}}}),
+        # A row key is checked only when a column has an editor.
+        (_table([*ROWS, *ROWS]), None),
+    ],
+)
+def test_accepts_an_editable_table(tree, data_model):
+    assert build_a2ui_messages("s", tree, data_model)
+
+
+@pytest.mark.parametrize(
+    ("tree", "form", "issues"),
+    [
+        (_editable(editor={"valueMap": None}), {}, ["{at} is missing 'valueMap'"]),
+        (_editable(editor={"type": None}), {}, ["{at} is missing 'type'"]),
+        (_editable(editor={"type": "toggle", "path": "/form/x"}), {"x": ""},
+         ["{at} has no key 'path' (allowed: ", '{at}.type must be one of "select", "input"']),
+        *[(_editable(editor={"valueMap": wrong}), {}, ["{at}.valueMap must be a binding to an object under /form/"])
+          for wrong in ("/form/sizes", [], {}, {"path": "/form/"})],
+        # Two columns with one map write to the same entry.
+        ({**_editable(), "columnDefinitions": [
+            {"id": i, "header": i, "field": i, "editor": {"type": "input", "valueMap": {"path": "/form/sizes"}}} for i in ("a", "b")]}, {},
+         ["{at}.valueMap is bound to '/form/sizes', which another column uses; give each column its own object"]),
+        # Only /form is submitted, and a map of values by row key is an object.
+        (_editable(editor={"valueMap": {"path": "/sizes"}}), {}, ["{at}.valueMap must be a binding to an object under /form/"]),
+        (_editable(editor={"valueMap": {"path": "/form/list"}}), {"list": []},
+         ["{at}.valueMap is bound to '/form/list', which is not an object in data_model; bind an object ({} when empty)"]),
+        (_editable(editor={"valueMap": {"path": "/form/none"}}), {}, ["bound path '/form/none' has no initial value in data_model"]),
+        (_editable(editor={"type": "select"}), {}, ["{at} is missing 'options'"]),
+        (_editable(editor={"type": "select", "options": ["a"]}), {}, ["{at}.options[0] must be an object with keys label, value"]),
+        (_editable(editor={"type": "select", "options": {"path": "/form/sizes"}}), {},
+         ["{at}.options is bound to '/form/sizes', which is not an array in data_model"]),
+        (_editable(editor={"type": "input", "required": "yes", "inputType": "date"}), {},
+         ["{at}.inputType must be one of ", "{at}.required is a string; give true or false"]),
+        (_editable([{"name": "a"}, {"name": "b", "id": ""}]), {}, ["root: Table row key 'id' needs a unique text or number in every row; items[0] has none"]),
+        (_editable([{"name": "a", "id": True}]), {}, ["root: Table row key 'id' needs a unique text or number in every row; items[0] has none"]),
+        (_editable([{"name": "a", "id": {"v": 1}}]), {}, ["root: Table row key 'id' needs a unique text or number in every row; items[0] has none"]),
+        # The keys of the map are text, so 1 and "1" are the same row.
+        (_editable([{"name": "a", "id": 1}, {"name": "b", "id": "1"}]), {},
+         ["root: Table row key 'id' needs a unique text or number in every row; items[1] repeats '1'"]),
+    ],
+)
+def test_rejects_an_editable_table_the_web_app_cannot_use(tree, form, issues):
+    at = "root: Table.columnDefinitions[1].editor"
+    found = _issues(tree, {"form": {"sizes": {}, **form}, "sizes": {}})
+    assert len(found) == len(issues), found
+    for got, want in zip(sorted(found), sorted(i.replace("{at}", at) for i in issues)):
+        assert got.startswith(want)
+
+
+@pytest.mark.parametrize("columns", [None, 5, [], ["name"], [{"editor": "input"}], [{"editor": {}}, {"field": ["id"], "editor": {"options": 5}}]])
+@pytest.mark.parametrize("track_by", [None, ["id"]])
+def test_a_malformed_editable_table_is_reported_not_raised(columns, track_by):
+    assert isinstance(a2ui.validate([{"id": "root", **_editable(columnDefinitions=columns, trackBy=track_by)}], {}), list)
+
+
+def test_a_multi_step_form_step_needs_an_id_when_it_names_its_content():
+    # In the nested form a step takes the ID of its `content`; with `contentId` there is no content to take it from.
+    tree = {"component": "MultiStepForm", "steps": [{"contentId": "body"}]}
+    flat = [{"id": "root", **tree}, {"id": "body", **BOX}]
+    assert a2ui.validate(flat, {}) == ["root: MultiStepForm.steps[0] is missing 'id'"]
+
+
+def test_the_editable_table_example_of_the_skill_renders():
+    text = (a2ui.CATALOG_PATH.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+    examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", text, re.S) if '"valueMap"' in body]
+    assert len(examples) == 1
+    block = render_a2ui_surface(**examples[0])
+    assert '"valueMap"' in block and '"MultiStepForm"' in block
+
+
+def test_docs_keep_the_active_step_out_of_the_submitted_form():
+    description = a2ui.load_catalog()["components"]["MultiStepForm"]["props"]["activeStep"]["description"]
+    assert "outside /form" in description and "/form/__step" not in description
 
 
 @pytest.mark.parametrize("name", [5, ["Box"], {"a": 1}])

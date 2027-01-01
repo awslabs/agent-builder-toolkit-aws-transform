@@ -258,6 +258,10 @@ def _key_issues(where: str, keys: dict, obj: Any, data: bool = False) -> list[st
     for k, spec in key_specs.items():
         if obj.get(k) is not None:
             issues += _value_issues(f"{where}.{k}", spec, obj[k])
+            if isinstance(spec.get("properties"), dict):
+                # A null is no value here too, so a required key that is null is reported as missing.
+                value = {n: v for n, v in obj[k].items() if v is not None} if isinstance(obj[k], dict) else obj[k]
+                issues += _key_issues(f"{where}.{k}", spec["properties"], value)
     for k, inner_keys in nested_lists.items():
         if obj.get(k) is not None:
             issues += _item_issues(f"{where}.{k}", inner_keys, obj[k], data, first=True)
@@ -290,8 +294,10 @@ def _array_issues(where: str, prop: str, prop_spec: dict, value: Any, data_model
 
 def _field_issues(where: str, c: dict, rows: Any) -> list[str]:
     """Row fields that Table columns and Cards sections name but no row has: those cells render blank."""
-    card = c.get("cardDefinition")
-    names = [d["field"] for d in _dicts([c.get("columnDefinitions"), card]) if _has(d, "field")]
+    card, columns = c.get("cardDefinition"), c.get("columnDefinitions")
+    # The cells of an editable column show the values of its value map, so no row needs its field.
+    shown = [d for d in columns if not (isinstance(d, dict) and d.get("editor"))] if _is_list(columns) else []
+    names = [d["field"] for d in _dicts([shown, card]) if _has(d, "field")]
     names += [card["header"]] if _has(card, "header") else []
     if not (names and _is_list(rows) and rows and all(isinstance(row, dict) for row in rows)):
         return []
@@ -306,6 +312,46 @@ def _field_issues(where: str, c: dict, rows: Any) -> list[str]:
         for name, hint in missing.items()
         if hint or len(missing) == len(set(names))
     ]
+
+
+def _editor_issues(where: str, table: dict, options_spec: dict, data_model: Any) -> list[str]:
+    """Problems of a Table with editable columns that the catalog keys do not show.
+
+    The web app writes the value of an edited cell to ``valueMap[row key]`` and submits only ``/form``.
+    """
+    columns = table["columnDefinitions"] if _is_list(table.get("columnDefinitions")) else []
+    editors = [(i, c["editor"]) for i, c in enumerate(columns) if isinstance(c, dict) and isinstance(c.get("editor"), dict)]
+    issues, paths = [], set()
+    for i, editor in editors:
+        at, value_map, options = f"{where}.columnDefinitions[{i}].editor", editor.get("valueMap"), editor.get("options")
+        path = value_map["path"].rstrip("/") if _has(value_map, "path") else ""
+        if value_map is not None and not path.startswith("/form/"):
+            issues.append(f'{at}.valueMap must be a binding to an object under /form/, e.g. {{"path": "/form/sizeByServer"}}')
+        elif path in paths:
+            issues.append(f"{at}.valueMap is bound to '{path}', which another column uses; give each column its own object")
+        elif path:
+            paths.add(path)
+            values = _lookup(data_model, path)
+            if values is not _MISSING and not isinstance(values, dict):
+                issues.append(f"{at}.valueMap is bound to '{path}', which is not an object in data_model; bind an object ({{}} when empty)")
+        if options is not None:
+            issues += _array_issues(f"{at}.options", "options", options_spec, options, data_model)
+        elif editor.get("type") == "select":
+            issues.append(f"{at} is missing 'options'")
+    rows = _rows(table.get("items"), data_model)
+    if not (editors and _is_list(rows) and all(isinstance(row, dict) for row in rows)):
+        return issues
+    first = columns[0].get("field") if isinstance(columns[0], dict) else None
+    key = table.get("trackBy") or table.get("selectionValueField") or first
+    seen: set[str] = set()
+    for i, row in enumerate(rows if isinstance(key, str) else []):
+        value = row.get(key)
+        bad = isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == ""
+        if bad or str(value) in seen:
+            fault = "has none" if bad else f"repeats '{value}'"
+            return [*issues, f"{where} row key '{key}' needs a unique text or number in every row; items[{i}] {fault}"]
+        seen.add(str(value))
+    return issues
 
 
 def validate(components: list[dict], data_model: dict) -> list[str]:
@@ -354,6 +400,9 @@ def validate(components: list[dict], data_model: dict) -> list[str]:
             if isinstance(prop_spec.get("properties"), dict):
                 issues += _key_issues(where, prop_spec["properties"], value)
         issues += _field_issues(f"{cid}: {name}", c, _rows(c.get("items"), data_model))
+        if name == "Table":
+            editor_keys = props["columnDefinitions"]["items"]["editor"]["properties"]
+            issues += _editor_issues(f"{cid}: Table", c, editor_keys["options"], data_model)
         for prop in sorted(_ITEM_CONTENT_PROPS & c.keys()):
             items = c[prop] if _is_list(c[prop]) else []
             refs = [i["contentId"] for i in items if isinstance(i, dict) and "contentId" in i]

@@ -25,6 +25,7 @@ The server is NOT notified of changes until an explicit action fires.
 | ----------------- | ---------------------------- | --------------------- |
 | `/form/<field>`   | User-editable form inputs    | `/form/email`         |
 | `/data/<section>` | Read-only display data       | `/data/metrics/total` |
+| `/ui/<state>`     | Display state, not submitted | `/ui/wizardStep`      |
 | `/__<internal>`   | Renderer internal state      | `/__showValidation`   |
 | `/errors/<field>` | Legacy manual error messages | `/errors/name`        |
 
@@ -44,11 +45,13 @@ Every path that a component binds to MUST exist in the initial updateDataModel. 
 | FileUpload                        | `[]` (empty array)  |
 | Table (selectedItems, multi)      | `[]` (empty array)  |
 | Table (selectedItems, single)     | `null`              |
+| Table (editor.valueMap)           | `{}` or known values by row key |
+| MultiStepForm (activeStep)        | `0`                 |
 | Numeric (ProgressBar value, etc.) | `0`                 |
 
 > **Table selection shape.** With `selectionValueField` set, the `selectedItems` path stores **stable id strings** — `["o1", "o2"]` for multi, a scalar `"o1"` for single — mirroring A2UI's `ChoicePicker`, which writes an array of option-value ids (`/form/country = ["ca"]`; see Google's [data-binding docs](https://github.com/google/A2UI/blob/main/docs/concepts/data-binding.md)). The Table reconstructs the highlighted rows on read-back by matching those ids against `items` (via `trackBy`/`selectionValueField`). Without `selectionValueField`, it stores full row objects instead. Single-select writes a scalar (not a 1-element array) — an intentional divergence from ChoicePicker to match Cloudscape Select ergonomics.
 
-> **Table display-only state (filter, sort, pagination).** A Table's filter text, sort column/direction, and current page are **client-side display-only state** — they are NOT written to the data model. Only `selectedItems` round-trips. Set `pagination: true` (with optional `pageSize`, default 10) and `sortable: true` (plus `sortType: "number"` for numeric columns) per the catalog. **Select-all scope:** the header select-all covers the rows _currently visible_ — the filtered set, or the _current page_ when pagination is on (standard Cloudscape behavior; one click does not select hidden pages). Selections nonetheless **accumulate and persist** across pages and filter changes because the model is the source of truth and selection is reconstructed from the full row set — so select-all on each page adds up, and navigating, sorting, or clearing the filter never silently drops a selected row.
+> **Table display-only state (filter, sort, pagination).** A Table's filter text, sort column/direction, and current page are **client-side display-only state** — they are NOT written to the data model. Only `selectedItems` and the values of editable columns round-trip. Set `pagination: true` (with optional `pageSize`, default 10) and `sortable: true` (plus `sortType: "number"` for numeric columns) per the catalog. **Select-all scope:** the header select-all covers the rows _currently visible_ — the filtered set, or the _current page_ when pagination is on (standard Cloudscape behavior; one click does not select hidden pages). Selections nonetheless **accumulate and persist** across pages and filter changes because the model is the source of truth and selection is reconstructed from the full row set — so select-all on each page adds up, and navigating, sorting, or clearing the filter never silently drops a selected row.
 
 ### Example
 

@@ -521,6 +521,42 @@ Initialize **both** bound paths in `updateDataModel`: `/data/opps` to the row ar
 
 **Select-all:** when `selectionType` is `"multi"`, Cloudscape renders a header select-all checkbox automatically (no extra props). Its scope is the rows **currently visible** — the filtered set, and when pagination is on, the **current page only** (standard Cloudscape behavior). To select more, the user pages through and select-alls each page, or clears the filter. Crucially, selections **accumulate and persist** across pages and filter changes: because selection is controlled off the data model (the source of truth) and reconstructed from the full row set, select-all on page 1 then page 2 keeps both pages' rows selected, and navigating, sorting, or clearing the filter never silently drops a selected row from the Import payload.
 
+**Presentation:** the default `variant` is `"container"`, a table with its own border. Use `"borderless"` inside another visual container, and `"full-page"` when the table is the primary content. Set `stickyHeader: true` only with `"full-page"`: in a chat message, a modal or a side panel the header can overlap the UI around it.
+
+### Editable Table Column
+
+Add `editor` to a column to show a `Select` or an `Input` in each row. An edited value goes to `valueMap[row key]`, where the row key is the value of the `trackBy` field, so that field needs a unique, non-empty text or number in every row.
+
+```json
+{
+  "id": "network-table",
+  "component": "Table",
+  "trackBy": "networkId",
+  "items": { "path": "/data/networks" },
+  "showValidation": { "path": "/__showValidation" },
+  "columnDefinitions": [
+    { "id": "name", "header": "Network", "field": "name" },
+    {
+      "id": "cidr",
+      "header": "CIDR",
+      "field": "cidr",
+      "editor": {
+        "type": "input",
+        "valueMap": { "path": "/form/cidrByNetwork" },
+        "placeholder": "10.0.0.0/16",
+        "required": true,
+        "disabledField": "locked",
+        "ariaLabelTemplate": "CIDR for {{name}}"
+      }
+    }
+  ]
+}
+```
+
+- Initialize `/form/cidrByNetwork` with the known values (`{"net-1": "10.0.0.0/16"}`) or `{}`. The submission holds the complete map: filtering, sorting and pagination remove no entry. Each editable column needs its own object.
+- A `select` editor also needs `options`: an array of `{value, label}` or a binding to one.
+- A `required` editor blocks the submission while an enabled row has no value, also a row on another page. `showValidation` shows the error. `disabledField` names a row field that makes the cell read-only, and that row does not block.
+
 ### Interactive Form
 
 ```
@@ -539,6 +575,24 @@ a chat form-submission message. For A2A `richContent`, the values arrive via
 `message/send`.
 After submission, the agent should send an `updateComponents` that disables the button
 and fields, or replaces the surface with a confirmation view.
+
+### Multi-Step Form
+
+```json
+{
+  "id": "connector-wizard",
+  "component": "MultiStepForm",
+  "activeStep": { "path": "/ui/connectorWizardStep" },
+  "steps": [
+    { "id": "details", "contentId": "details-step" },
+    { "id": "review", "contentId": "review-step" }
+  ]
+}
+```
+
+- Initialize `/ui/connectorWizardStep` to `0`. Use a path outside `/form`, which holds the values to submit, and another path for each `MultiStepForm`, or they change steps together.
+- Next validates the `FormField` checks of the visible step; Back does not validate. So put a table with a `required` editor in the last step, or give every row a value. A submission also validates only the visible step when `activeStep` is bound. When `activeStep` is a literal, is left out, or does not name a valid step, it validates every step.
+- The last step has a built-in Submit that dispatches `atx:submit`; do not add a `SubmitButton`. Inside `SidePanelContent` it leaves the panel open.
 
 ### Progress Display
 
@@ -741,7 +795,7 @@ root (SpaceBetween) → [intro, panel-trigger]
 - The panel content is fully interactive: forms, validation, submit all work
 - Give a form inside the panel a `SubmitButton` with
   `action: "atx:submitAndClosePanel"` so a completed submission can close the
-  panel. Plain `atx:submit` leaves the panel open.
+  panel. Plain `atx:submit` leaves the panel open, and so does the built-in Submit of a `MultiStepForm`.
 - Use `atx:cancelAndClosePanel` for a side-panel cancel control. It skips
   validation, sends no form values, and closes the panel after the cancellation
   message is sent.

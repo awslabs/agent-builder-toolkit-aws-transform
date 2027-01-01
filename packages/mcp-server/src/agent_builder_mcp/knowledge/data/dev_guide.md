@@ -2124,6 +2124,8 @@ reply = f"Pick a target region.\n\n{block}"
 
 The AWS Transform web app renders an `atx-a2ui` fenced block in a chat message as an interactive surface built from the `atx-hitl/v1` component catalog (tables, forms with validation, charts, Mermaid diagrams, side panels).
 
+To collect one value for each row, such as a target size for every server, give a `Table` column an `editor`: the values come back in `/form/*` as one object, keyed by row. To collect values in stages, use a `MultiStepForm`. The section "Editable Tables and Multi-Step Forms" of the `a2ui-rendering` skill has an example with both.
+
 `build_a2ui_block` raises `A2UIValidationError` with every problem it finds (unknown components or props, missing required props, broken child references, bound paths with no initial value). An agent that returns an A2A task can put `build_a2ui_messages(...)` in the task artifact metadata under `A2UI_EXTENSION_KEY` instead. The full protocol and catalog ship with the SDK under `platform_skills/a2ui-rendering/references/`.
 
 ### How can my agent read files from a customer's S3 bucket?
