@@ -36,6 +36,9 @@ from agent_builder_sdk.orchestrator_strands.hooks.conversation_hook_provider imp
 from agent_builder_sdk.orchestrator_strands.hooks.memory_hook_provider import (
     MemoryHookProvider,
 )
+from agent_builder_sdk.orchestrator_strands.hooks.output_limit_recovery import (
+    OutputLimitRecoveryHookProvider,
+)
 from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import (
     TransientRetryStrategy,
 )
@@ -143,6 +146,7 @@ def _create_default_orchestrator(
     conversation_repository: Optional[FileMultiSourceConversationRepository] = None,
     memory_manager: Optional[MemoryManager] = None,
     enable_transient_retry: bool = True,
+    enable_output_limit_recovery: bool = True,
 ) -> OrchestratorT:
     logger.info("Creating default orchestrator with full feature set")
 
@@ -218,6 +222,8 @@ def _create_default_orchestrator(
         ConversationHookProvider(repository=conversation_repository),
         MemoryHookProvider(memory_manager=memory_manager),
     ]
+    if enable_output_limit_recovery:
+        hooks.append(OutputLimitRecoveryHookProvider())
     if enable_blank_reply_continuation:
         hooks.append(BlankReplyHookProvider())
 
@@ -297,6 +303,7 @@ def create_default_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    enable_output_limit_recovery: bool = True,
 ) -> BaseOrchestrator:
     """
     Create a BaseOrchestrator instance with full memory and conversation support.
@@ -322,6 +329,10 @@ def create_default_orchestrator(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_output_limit_recovery: When the model reaches its output limit inside a tool call,
+            call it once more with a notice to use smaller steps; inside a reply, mark the reply in
+            the history and give the user a note and a Continue chip, through
+            OutputLimitRecoveryHookProvider. On by default; False ends the turn with the error.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -349,6 +360,7 @@ def create_default_orchestrator(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_output_limit_recovery=enable_output_limit_recovery,
     )
 
 
@@ -366,6 +378,7 @@ def create_default_async_orchestrator(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    enable_output_limit_recovery: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support.
 
@@ -387,6 +400,10 @@ def create_default_async_orchestrator(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_output_limit_recovery: When the model reaches its output limit inside a tool call,
+            call it once more with a notice to use smaller steps; inside a reply, mark the reply in
+            the history and give the user a note and a Continue chip, through
+            OutputLimitRecoveryHookProvider. On by default; False ends the turn with the error.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -413,6 +430,7 @@ def create_default_async_orchestrator(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_output_limit_recovery=enable_output_limit_recovery,
     )
 
 
@@ -430,6 +448,7 @@ def create_default_orchestrator_with_subagent(
     memory_manager: Optional[MemoryManager] = None,
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_transient_retry: bool = True,
+    enable_output_limit_recovery: bool = True,
 ) -> BaseOrchestrator:
     """Create a BaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -455,6 +474,10 @@ def create_default_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_output_limit_recovery: When the model reaches its output limit inside a tool call,
+            call it once more with a notice to use smaller steps; inside a reply, mark the reply in
+            the history and give the user a note and a Continue chip, through
+            OutputLimitRecoveryHookProvider. On by default; False ends the turn with the error.
         boto_client_config: Optional botocore Config for the Bedrock Runtime client (ignored if
             model is provided), for example Config(retries=dict(mode="adaptive")). A config that
             does not set read_timeout keeps the Strands default (120 seconds), not botocore's 60.
@@ -482,6 +505,7 @@ def create_default_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_output_limit_recovery=enable_output_limit_recovery,
     )
 
 
@@ -507,6 +531,7 @@ def create_default_async_orchestrator_with_subagent(
     boto_client_config: Optional[BotocoreConfig] = None,
     enable_platform_skills: bool = False,
     enable_transient_retry: bool = True,
+    enable_output_limit_recovery: bool = True,
 ) -> AsyncBaseOrchestrator:
     """Create a AsyncBaseOrchestrator instance with full memory and conversation support and subagent tools.
 
@@ -570,6 +595,10 @@ def create_default_async_orchestrator_with_subagent(
             connections, Bedrock 5xx) and end a user turn that still fails with a note and a
             Continue chip, through TransientRetryStrategy. On by default; False keeps Strands'
             default retry, which retries throttling only.
+        enable_output_limit_recovery: When the model reaches its output limit inside a tool call,
+            call it once more with a notice to use smaller steps; inside a reply, mark the reply in
+            the history and give the user a note and a Continue chip, through
+            OutputLimitRecoveryHookProvider. On by default; False ends the turn with the error.
 
     Returns:
         Configured AsyncBaseOrchestrator instance with memory, hooks, and tools
@@ -611,6 +640,7 @@ def create_default_async_orchestrator_with_subagent(
         conversation_repository=conversation_repository,
         memory_manager=memory_manager,
         enable_transient_retry=enable_transient_retry,
+        enable_output_limit_recovery=enable_output_limit_recovery,
     )
 
 

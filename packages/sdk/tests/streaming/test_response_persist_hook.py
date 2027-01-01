@@ -486,12 +486,36 @@ async def test_no_tooluse_and_no_text_persists_nothing(manager):
     assert manager.calls == []
 
 
-async def test_non_persisted_stop_reasons_skipped(manager):
-    """end_turn/stop_sequence and guardrail stops (final), tool_use (partial) are persisted; the
-    remaining stop reasons (max_tokens, cancelled) are not persisted by this hook."""
+async def test_cancelled_call_persists_nothing(manager):
     hook = StreamingResponsePersistHook(DEFAULT_STREAMING_CONFIG)
-    for reason in ("max_tokens", "cancelled"):
-        await hook._on_after_model_call(make_event(stop_reason=reason))
+    await hook._on_after_model_call(make_event(stop_reason="cancelled"))
+    assert manager.calls == []
+
+
+async def test_text_cut_off_at_the_output_limit_persists_under_its_streamed_id(manager):
+    """The client has the text, so a reload must show it too. The tool call that was cut off with it
+    did not run and is left out. ``final_persist`` stays unset: it stands for a complete answer, and
+    a disconnect before the turn's error message must still be recorded."""
+    hook = StreamingResponsePersistHook(DEFAULT_STREAMING_CONFIG)
+    event = make_event(
+        stop_reason="max_tokens",
+        text="Step 1: st",
+        final_message_id="fm-1",
+        extra_blocks=[{"toolUse": {"toolUseId": "t", "name": "save", "input": {}}}],
+    )
+    await hook._on_after_model_call(event)
+
+    ((_, message),) = manager.calls
+    assert (message.messageId, message.parts[0]["text"]) == ("fm-1", "Step 1: st")
+    assert A2A_MESSAGE_TYPE_EXT not in message.metadata
+    assert event.invocation_state["stream_state"].final_persist is None
+
+
+async def test_cut_off_call_without_streamed_text_persists_nothing(manager):
+    """No text in the call, or a turn that is not streamed: the error reply is all there is."""
+    hook = StreamingResponsePersistHook(DEFAULT_STREAMING_CONFIG)
+    await hook._on_after_model_call(make_event(stop_reason="max_tokens", text=None))
+    await hook._on_after_model_call(make_event(stop_reason="max_tokens", with_stream_state=False))
     assert manager.calls == []
 
 

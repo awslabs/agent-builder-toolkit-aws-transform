@@ -14,6 +14,7 @@ from unittest import mock
 
 import pytest
 from strands import Agent, tool
+from strands.models.model import Model
 from strands.vended_plugins.skills import AgentSkills, Skill
 
 from agent_builder_sdk.agent_factory import (
@@ -29,6 +30,9 @@ from agent_builder_sdk.agent_factory import (
 )
 from agent_builder_sdk.orchestrator_strands.hooks.blank_reply_hook_provider import (
     BlankReplyHookProvider,
+)
+from agent_builder_sdk.orchestrator_strands.hooks.output_limit_recovery import (
+    OutputLimitRecoveryHookProvider,
 )
 from agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy import (
     TransientRetryStrategy,
@@ -1017,8 +1021,33 @@ def test_factory_keeps_its_positional_parameter_order(name):
     parameters = inspect.signature(factories[name]).parameters
     params = list(parameters)
     assert params[: len(_V1_POSITIONAL[name])] == _V1_POSITIONAL[name]
-    assert params[-1] == "enable_transient_retry"
+    assert params[-2:] == ["enable_transient_retry", "enable_output_limit_recovery"]
     assert parameters["enable_transient_retry"].default is True
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        create_default_orchestrator,
+        create_default_async_orchestrator,
+        create_default_orchestrator_with_subagent,
+        create_default_async_orchestrator_with_subagent,
+    ],
+)
+@pytest.mark.parametrize(
+    ("options", "count"), [({}, 1), ({"enable_output_limit_recovery": False}, 0)]
+)
+def test_output_limit_recovery_is_on_by_default_and_can_be_turned_off(
+    tmp_path: Path, factory: Any, options: dict[str, bool], count: int
+) -> None:
+    with mock.patch.object(OutputLimitRecoveryHookProvider, "register_hooks") as register_hooks:
+        factory(
+            system_prompt="p",
+            storage_dir=str(tmp_path),
+            model=mock.create_autospec(Model, spec_set=True, instance=True),
+            **options,
+        )
+    assert register_hooks.call_count == count
 
 
 _CONTRACT_TOOL_NAMES = [

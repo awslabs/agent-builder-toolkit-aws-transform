@@ -99,6 +99,13 @@ if __name__ == "__main__":
 
 **Model retries**: An orchestrator built with one of the `create_default_*` orchestrator factories retries a model call that fails with a read timeout, a dropped connection or a Bedrock 5xx error, at most two times, about 5 s and then 10 s later. It does not start a retry after part of a streamed answer reached the client, or when a retry as long as the failed call would end after the turn's reply window; a retry that takes longer can still end after it. Throttling keeps the Strands retry schedule. When the turn still fails, the user gets a short note with a **Continue** chip instead of an error. Pass `enable_transient_retry=False` to keep the Strands default, which retries throttling only. To get the same behavior on an orchestrator you construct yourself, pass `retry_strategy=TransientRetryStrategy()` from `agent_builder_sdk.orchestrator_strands.hooks.transient_retry_strategy`. Inside each model call, botocore also retries a request that fails before the response starts, so a model call and its two retries can send up to 9 HTTP requests (15 before botocore 1.44); to turn botocore's retries off, pass `boto_client_config=Config(retries={"total_max_attempts": 1})` to the factory.
 
+**Output limit**: The model can reach its output limit (`max_tokens`) in the middle of a tool call or of the reply. An orchestrator built with one of the `create_default_*` orchestrator factories then does this:
+
+- Cut off in a tool call: the tool did not run, so the model is called once more, with a notice to work in smaller steps. This happens once per turn. It does not happen when text of the cut-off call is already on a streaming client's screen, or when a call as long as the cut-off one would not end before the turn's reply window closes. The notice is not stored in the history.
+- Cut off in the reply, or cut off again after the retry: the user gets a note that the answer is not complete, with a **Continue** chip, instead of an error. Without streaming, the partial reply comes with the note. With streaming, the note follows the text on the screen, and the chat stores both. In the history the partial reply ends with a mark, so the model knows where it stopped.
+
+Pass `enable_output_limit_recovery=False` to end such a turn with the error. For an orchestrator you construct yourself, add `OutputLimitRecoveryHookProvider()` from `agent_builder_sdk.orchestrator_strands.hooks.output_limit_recovery` to `hooks`. If users see the note often, raise `max_tokens` of your model.
+
 **Custom agent initialization**: Extend `AgentRuntimeServer` and override `_get_agent_params` to pass additional arguments to your factory. See `_get_agent_params` in `agent_runtime_server.py` for the defaults.
 
 ## Building a subagent

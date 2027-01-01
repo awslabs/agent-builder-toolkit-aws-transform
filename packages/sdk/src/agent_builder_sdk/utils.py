@@ -291,7 +291,8 @@ class _StripReplayedThinking(HookProvider):
 
     - every invocation start;
     - before a model call, when a message that an earlier model call saw is gone or replaced
-      (a per-turn trim or proactive compression by the conversation manager);
+      (a per-turn trim, proactive compression by the conversation manager, or the notice of
+      ``OutputLimitRecoveryHookProvider``): only the blocks behind the first such message;
     - after a context-window overflow, before Strands trims or truncates history and retries.
 
     Thinking produced during an invocation otherwise stays in place for its own tool loop.
@@ -319,11 +320,13 @@ class _StripReplayedThinking(HookProvider):
         registry.add_callback(AfterModelCallEvent, self._strip_before_overflow_retry)
 
     @staticmethod
-    def _strip(event: BeforeInvocationEvent | BeforeModelCallEvent | AfterModelCallEvent) -> None:
+    def _strip(
+        event: BeforeInvocationEvent | BeforeModelCallEvent | AfterModelCallEvent, start: int = 0
+    ) -> None:
         if _uses_manual_thinking(event.agent.model):
             return
         messages = event.agent.messages
-        for i, message in enumerate(messages):
+        for i, message in enumerate(messages[start:], start):
             content = [block for block in message["content"] if "reasoningContent" not in block]
             if len(content) < len(message["content"]):
                 # Replace in place so message positions (session restore offsets) and unchanged
@@ -337,8 +340,10 @@ class _StripReplayedThinking(HookProvider):
         # and the conversation manager's removed_message_count as they were. Invocation start
         # strips without this check: a restored session has no earlier call to compare with.
         messages = event.agent.messages
-        if any(seen is not message for seen, message in zip(self._seen, messages)):
-            self._strip(event)
+        for i, (seen, message) in enumerate(zip(self._seen, messages)):
+            if seen is not message:
+                self._strip(event, start=i)
+                break
         self._seen = list(messages)
 
     @classmethod

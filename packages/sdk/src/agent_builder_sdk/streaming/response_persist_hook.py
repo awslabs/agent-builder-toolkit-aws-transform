@@ -270,12 +270,20 @@ class StreamingResponsePersistHook(HookProvider):
             # FINAL response. Reasoning can ride either. A guardrail block needs no special case: it
             # ends the turn with stop_reason "guardrail_intervened"/"content_filtered" carrying
             # Bedrock's mandatory blockedOutputsMessaging as the message text, which persists as the
-            # final response like any other end-of-turn answer (see _FINAL_STOP_REASONS). Anything
-            # else (max_tokens / cancelled) is not persisted here.
+            # final response like any other end-of-turn answer (see _FINAL_STOP_REASONS). A
+            # cancelled call is not persisted here.
             if stop_reason in _FINAL_STOP_REASONS:
                 is_partial = False
             elif stop_reason in _PARTIAL_STOP_REASONS:
                 is_partial = True
+            elif stop_reason == "max_tokens":
+                # Unless a hook retries the call, Strands now raises and the turn ends with an error
+                # message. Store the text that the client already has, so that a reload shows it too.
+                text = _extract_assistant_text(dict(stop_response.message))
+                text_id = getattr(stream_state, "final_message_id", None)
+                if text and text_id:
+                    await self._safe_persist(text, context_id, text_id, is_partial=False)
+                return
             else:
                 return
 

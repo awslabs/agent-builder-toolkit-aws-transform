@@ -25,6 +25,7 @@ from urllib3.exceptions import SSLError as StreamSSLError
 
 from agent_builder_sdk.orchestrator_strands.conversation.constants import MessageSourceType
 from agent_builder_sdk.orchestrator_strands.conversation.repository import (
+    TurnErrorNote,
     conversation_source_type,
     turn_deadline,
     turn_error_note,
@@ -87,6 +88,27 @@ def is_transient(exception: BaseException) -> bool:
     metadata = response.get("ResponseMetadata")
     status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
     return isinstance(status, int) and 500 <= status < 600
+
+
+def _seconds_left_in_turn(invocation_state: dict[str, Any]) -> Optional[float]:
+    """Seconds until the deadline of the running turn; None for a turn without one."""
+    stream_state: Optional[StreamState] = invocation_state.get("stream_state")
+    deadline = stream_state.turn_deadline if stream_state is not None else turn_deadline.get()
+    return None if deadline is None else deadline - time.monotonic()
+
+
+def _user_turn_note(invocation_state: dict[str, Any]) -> Optional[TurnErrorNote]:
+    """The note that the user gets in place of the running turn's error; None when the turn is not
+    a user's or no reply is delivered for it."""
+    source = conversation_source_type.get(None)
+    if source is not MessageSourceType.USER:
+        logger.info("Turn from a %s source ended; no resume note", source)
+        return None
+    stream_state: Optional[StreamState] = invocation_state.get("stream_state")
+    note = stream_state.error_note if stream_state is not None else turn_error_note.get()
+    if note is None:
+        logger.warning("No reply is delivered for this turn; no resume note")
+    return note
 
 
 class TransientRetryStrategy(ModelRetryStrategy):
@@ -207,16 +229,14 @@ class TransientRetryStrategy(ModelRetryStrategy):
         attempt_seconds = (
             time.monotonic() - self._attempt_started if self._attempt_started is not None else 0.0
         )
-        deadline = stream_state.turn_deadline if stream_state is not None else turn_deadline.get()
-        if deadline is not None:
-            left = deadline - time.monotonic()
-            if wait + attempt_seconds + _DEADLINE_MARGIN_SECONDS > left:
-                logger.warning(
-                    "Model call not retried: a retry needs about %.0fs and the turn ends in %.0fs",
-                    wait + attempt_seconds,
-                    max(0.0, left),
-                )
-                return
+        left = _seconds_left_in_turn(event.invocation_state)
+        if left is not None and wait + attempt_seconds + _DEADLINE_MARGIN_SECONDS > left:
+            logger.warning(
+                "Model call not retried: a retry needs about %.0fs and the turn ends in %.0fs",
+                wait + attempt_seconds,
+                max(0.0, left),
+            )
+            return
         logger.warning(
             "Model call failed (%s: %s); retry %d of %d in %.1fs",
             type(exception).__name__,
@@ -230,15 +250,10 @@ class TransientRetryStrategy(ModelRetryStrategy):
 
     @staticmethod
     def _leave_resume_note(event: AfterModelCallEvent, exception: Exception) -> None:
-        source = conversation_source_type.get(None)
-        if source is not MessageSourceType.USER:
-            logger.info("Turn from a %s source ended; no resume note", source)
+        note = _user_turn_note(event.invocation_state)
+        if note is None:
             return
         stream_state: Optional[StreamState] = event.invocation_state.get("stream_state")
-        note = stream_state.error_note if stream_state is not None else turn_error_note.get()
-        if note is None:
-            logger.warning("No reply is delivered for this turn; no resume note")
-            return
         streamed = stream_state is not None and stream_state.content_streamed
         note.text = PARTIAL_RESUME_NOTE if streamed else RESUME_NOTE
         note.suggestions = [RESUME_SUGGESTION]
