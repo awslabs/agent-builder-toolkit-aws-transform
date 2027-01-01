@@ -914,6 +914,8 @@ export MESSAGE=<Some natural language utterances to test your agent>
 echo '{"jsonrpc":"2.0","method":"message/send","params":{"message":{"role":"user","parts":[{"kind":"text","text":"'$MESSAGE'"}],"messageId":"'$(uuidgen)'","kind":"message","metadata":{"ATX_A2A.AgentInitializationContext":{"jobMetadata":{"workspaceId":"'$WORKSPACE_ID'","jobId":"'$JOB_ID'"},"agentInstanceId":"'$AGENT_INSTANCE_ID'","authorizationToken":"'$AUTHORIZATION_TOKEN'"}},"extensions":["ATX_A2A.AgentInitializationContext"]}}}' | base64
 ```
 
+Use a new `messageId` for each new message. `AgentRuntimeServer` treats a message with the same sender, `messageId` and content as the same message delivered again: it runs no second turn and returns the answer of the first delivery. When the turn failed, a later delivery runs a new one. It logs one INFO line, `Message <messageId> was delivered again`, for each such delivery.
+
 Now you may invoke your agent with,
 
 ```bash
