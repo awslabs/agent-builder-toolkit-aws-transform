@@ -18,7 +18,8 @@ Parallel tool calls stream sequentially (start/deltas/stop for tool A, then B), 
 a new toolUseId closes the previous tool and opens the next.
 
 Tool-call args are the incremental fragment (delta.toolUse.input), not the
-cumulative buffer, to avoid O(n^2) on the wire.
+cumulative buffer, to avoid O(n^2) on the wire. Args that ``StreamingConfig`` hides or
+sanitizes are held until the call closes (see ``tool_arguments``).
 
 ``StreamingConfig`` gates the reasoning and tool-call categories at each branch head:
 if a category is off we return before opening its block, so no start/content/end is
@@ -28,10 +29,11 @@ emitted and nothing is left dangling. Text (narration + final answer) is always 
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ag_ui.core import (
     BaseEvent,
+    CustomEvent,
     ReasoningMessageContentEvent,
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
@@ -60,6 +62,8 @@ from agent_builder_sdk.streaming.a2a_frame_utils import (
     task_opener,
 )
 from agent_builder_sdk.streaming.config import DEFAULT_STREAMING_CONFIG, StreamingConfig
+from agent_builder_sdk.streaming.tool_arguments import has_argument_policy, shown_arguments
+from agent_builder_sdk.utils import _BLANK_TEXT_SENTINEL
 
 
 @dataclass
@@ -129,6 +133,15 @@ class StreamState:
     # Filled by a hook that ends the turn with a message for the user (see TurnErrorNote); the
     # terminal RUN_ERROR then carries that message instead of the generic error.
     error_note: TurnErrorNote = field(default_factory=TurnErrorNote)
+    # (name, arguments so far, config) of the open tool call when its arguments may not be shown as
+    # they are; decided when the call closes.
+    held_tool_call: Optional[Tuple[str, Any, StreamingConfig]] = None
+    # Whitespace, or the start of Strands' placeholder for an empty reply, held back until other
+    # text follows it (only with StreamingConfig.trailing_tools).
+    pending_blank: str = ""
+    # (message id, text) that the model wrote next to trailing tools; the persist hook makes it the
+    # final response when the turn ends without text.
+    trailing_answer: Optional[Tuple[str, str]] = None
 
     def __post_init__(self) -> None:
         self.run_id = str(uuid.uuid4())
@@ -224,6 +237,11 @@ def _close_message_if_open(state: StreamState, out: List[BaseEvent]) -> None:
 
 def _close_tool_if_open(state: StreamState, out: List[BaseEvent]) -> None:
     if state.open_tool_id is not None:
+        if state.held_tool_call is not None:
+            arguments = shown_arguments(*state.held_tool_call)
+            state.held_tool_call = None
+            if arguments is not None:
+                out.append(ToolCallArgsEvent(tool_call_id=state.open_tool_id, delta=arguments))
         # ToolCallEnd carries only toolCallId; it correlates to the START that
         # already carried the messageId.
         out.append(ToolCallEndEvent(tool_call_id=state.open_tool_id))
@@ -250,6 +268,7 @@ def _end_model_call(state: StreamState, out: List[BaseEvent]) -> None:
     _close_open_block(state, out)
     state.tool_message_id = None
     state.reasoning_message_id = None
+    state.pending_blank = ""
 
 
 _CONTENT_EVENTS = (
@@ -317,6 +336,16 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
         return out
 
     if _is_text_delta(event):
+        text = state.pending_blank + event["data"]
+        if (
+            cfg.trailing_tools
+            and state.open_message_id is None
+            and _BLANK_TEXT_SENTINEL.startswith(text.strip())
+        ):
+            # A blank message after the answer would take its place as the last one.
+            state.pending_blank = text
+            return []
+        state.pending_blank = ""
         _start_run_if_needed(state, out)
         _close_reasoning_if_open(state, out)  # answer text closes the reasoning block
         _close_tool_if_open(state, out)  # a text block after a tool block closes the tool
@@ -326,14 +355,14 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
             # this same id (open_message_id itself clears on close).
             state.final_message_id = state.open_message_id
             out.append(TextMessageStartEvent(message_id=state.open_message_id, role="assistant"))
-        out.append(TextMessageContentEvent(message_id=state.open_message_id, delta=event["data"]))
+        out.append(TextMessageContentEvent(message_id=state.open_message_id, delta=text))
         return out
 
     if _is_tool_use_delta(event):
-        if not cfg.emit_tool_calls:
+        tool = event.get("current_tool_use") or {}
+        if not cfg.emit_tool_calls or tool.get("name") in cfg.trailing_tools:
             return []
         _start_run_if_needed(state, out)
-        tool = event.get("current_tool_use") or {}
         tool_id = tool.get("toolUseId")
         if not tool_id:
             return out  # malformed; nothing to anchor the call to
@@ -353,6 +382,9 @@ def _adapt(event: Dict[str, Any], state: StreamState, cfg: StreamingConfig) -> L
                     parent_message_id=state.tool_message_id,
                 )
             )
+        if has_argument_policy(tool.get("name", ""), cfg):
+            state.held_tool_call = (tool.get("name", ""), tool.get("input"), cfg)
+            return out
         # Args are the incremental fragment, not the cumulative current_tool_use buffer.
         delta = (event.get("delta") or {}).get("toolUse", {}).get("input", "")
         if delta:
@@ -611,6 +643,19 @@ def to_a2a_frames(agui_event: BaseModel, state: StreamState) -> List[Dict[str, A
     message_id = wire.get("messageId", task_id)
     msg = _agui_data_message(wire, message_id, task_id, ctx)
     return [status_update(task_id, ctx, STATE_WORKING, final=False, message=msg)]
+
+
+def to_a2a_keepalive_frames(state: StreamState) -> List[Dict[str, Any]]:
+    """Build the frames of one keepalive: an AG-UI ``CUSTOM`` event named ``keepalive``.
+
+    It is an event and not an SSE comment because a hop that reads the stream as frames and sends
+    them on (``sse_reader`` reads it that way) drops comments, so the timers after it would still
+    see silence. Opens the run first when no frame was sent yet; an open block stays open.
+    """
+    events: List[BaseEvent] = []
+    _start_run_if_needed(state, events)
+    events.append(CustomEvent(name="keepalive", value={}))
+    return [frame for event in events for frame in to_a2a_frames(event, state)]
 
 
 def to_a2a_error_frames(message: str, state: StreamState) -> List[Dict[str, Any]]:

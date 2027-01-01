@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import AbstractContextManager, ExitStack, aclosing
 from contextvars import ContextVar, copy_context
 from typing import (
     TYPE_CHECKING,
@@ -589,13 +589,37 @@ class AsyncBaseOrchestrator(
         """Stream a turn as A2A frames. The streaming counterpart of process_message_async:
         same source classification, but delegates to _stream_message_async instead of
         invoke_with_source_async."""
-        kwargs = self._build_kwargs(a2a_context=request.context.a2a_context)
+        a2a_context = request.context.a2a_context
+        kwargs = self._build_kwargs(a2a_context=a2a_context)
         source_id, source_type = classify_source(request.context)
 
-        async for frame in self._stream_message_async(
-            request.message, source_id, source_type, conversation_id, cfg, **kwargs
-        ):
-            yield frame
+        if cfg.keepalive_seconds is None:
+            async for frame in self._stream_message_async(
+                request.message, source_id, source_type, conversation_id, cfg, **kwargs
+            ):
+                yield frame
+            return
+
+        from agent_builder_sdk.streaming.a2a_agui_adapter import (
+            StreamState,
+            to_a2a_keepalive_frames,
+        )
+        from agent_builder_sdk.streaming.a2a_frame_utils import is_final
+        from agent_builder_sdk.streaming.keepalive import with_keepalive
+
+        state = StreamState(conversation_id, (a2a_context and a2a_context.context_id) or "")
+        turn = self._stream_message_async(
+            request.message, source_id, source_type, conversation_id, cfg, state=state, **kwargs
+        )
+        ended = False
+        async with aclosing(
+            with_keepalive(
+                turn, cfg.keepalive_seconds, lambda: [] if ended else to_a2a_keepalive_frames(state)
+            )
+        ) as frames:
+            async for frame in frames:
+                ended = ended or is_final(frame)
+                yield frame
 
     async def _stream_message_async(
         self,
@@ -604,6 +628,7 @@ class AsyncBaseOrchestrator(
         source_type: MessageSourceType,
         conversation_id: str,
         cfg: StreamingConfig = DEFAULT_STREAMING_CONFIG,
+        state: Optional["StreamState"] = None,
         **kwargs,
     ) -> AsyncIterator[Dict[str, Any]]:
         """Stream a turn as A2A frames (the live counterpart of _invoke_with_source).
@@ -656,7 +681,7 @@ class AsyncBaseOrchestrator(
         # threadId = the conversation id (AG-UI, rides in the DataPart). context_id = the
         # caller-minted A2A contextId echoed on the frame envelope. run_id (the A2A taskId)
         # is minted by StreamState — the agent owns Task ids.
-        state = StreamState(thread_id=conversation_id, context_id=context_id)
+        state = state or StreamState(thread_id=conversation_id, context_id=context_id)
         turn_finished = False
         turn_cm: Optional[asyncio.Timeout] = None
 

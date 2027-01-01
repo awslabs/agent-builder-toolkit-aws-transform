@@ -3,6 +3,7 @@
 """Config for the agent's streaming behavior."""
 
 from dataclasses import dataclass
+from typing import Any, Callable, Collection, Mapping, Optional
 
 
 @dataclass(frozen=True)
@@ -32,12 +33,44 @@ class StreamingConfig:
       other is the client's own stream cap. Every intermediate platform hop has only an *idle*
       timeout (max gap between frames), not a total cap on the streaming connection, so none of
       them severs a healthy long stream.
+    - ``keepalive_seconds`` — after this many seconds without a frame, an orchestrator's stream
+      sends an AG-UI ``CUSTOM`` event named ``keepalive``, so that an idle timeout on the way does
+      not cut a turn whose tool runs for minutes. It is not persisted and does not extend
+      ``turn_timeout_seconds``. ``None`` (the default) sends none.
+    - ``argument_hidden_tools`` — names of tools whose calls show only the tool's name, on the
+      live stream and in the stored copy.
+    - ``tool_argument_sanitizer`` — called as ``(tool_name, arguments)`` with a copy of the
+      complete arguments of every other tool; what it returns is shown instead of them, on the
+      live stream and in the stored copy (``{}`` shows only the name). It runs on the event loop,
+      once for each of the two, so keep it fast and without side effects. When it raises or
+      returns something that is not a mapping, only the name is shown. With it set, the arguments
+      of a call arrive as one event when the call is complete, and not in pieces.
+    - ``trailing_tools`` — names of side-effect tools that the model calls next to its answer, for
+      example ``suggest_replies`` or ``create_worklog``. Their calls are neither streamed nor
+      stored. When a message calls only such tools and the model then ends the turn without text,
+      the text of that message becomes the final response, with the turn's suggestions.
+
+    ``argument_hidden_tools``, ``tool_argument_sanitizer`` and ``trailing_tools`` shape the chat of
+    an orchestrator. A subagent that streams to another agent ignores them.
     """
 
     agent_idle_ttl_seconds: float = 30 * 60
     emit_reasoning: bool = True
     emit_tool_calls: bool = True
     turn_timeout_seconds: float = 9 * 60
+    keepalive_seconds: Optional[float] = None
+    argument_hidden_tools: Collection[str] = frozenset()
+    tool_argument_sanitizer: Optional[Callable[[str, dict[str, Any]], Mapping[str, Any]]] = None
+    trailing_tools: Collection[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.keepalive_seconds is not None and not self.keepalive_seconds > 0:
+            raise ValueError(f"keepalive_seconds must be positive, got {self.keepalive_seconds}")
+        for name in ("argument_hidden_tools", "trailing_tools"):
+            tools = getattr(self, name)
+            if isinstance(tools, str):  # "in" would look for a part of the string
+                raise ValueError(f"{name} must be a collection of tool names, not a string")
+            object.__setattr__(self, name, frozenset(tools))
 
 
 DEFAULT_STREAMING_CONFIG = StreamingConfig()

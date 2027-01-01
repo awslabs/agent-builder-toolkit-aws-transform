@@ -154,6 +154,8 @@ if __name__ == "__main__":
 By default an orchestrator serves one turn at a time through a buffered queue, and `message/stream` is rejected. Pass a `StreamingConfig` to stream turns live over SSE (reasoning, tool calls and text) and to serve many users of the same job concurrently:
 
 ```python
+import os
+
 from agent_builder_sdk.streaming.config import StreamingConfig
 
 server = AgentRuntimeServer(
@@ -167,6 +169,8 @@ server = AgentRuntimeServer(
         agent_idle_ttl_seconds=30 * 60,  # optional; evict idle per-user agents
         emit_reasoning=True,             # optional; stream and persist reasoning (default True)
         emit_tool_calls=True,            # optional; stream and persist tool calls (default True)
+        # optional; total budget of one turn in seconds (default 540), here from your own variable
+        turn_timeout_seconds=float(os.environ.get("TURN_TIMEOUT_SECONDS", "540")),
     ),
 )
 ```
@@ -174,6 +178,29 @@ server = AgentRuntimeServer(
 The `simple_cli_agent_core.py` entry point exposes the same option as `--concurrent-streaming` (plus `--emit-reasoning/--no-emit-reasoning` and `--emit-tool-calls/--no-emit-tool-calls`). AWS Transform only streams to agents whose agent card declares `capabilities.streaming: true`.
 
 **How it works**: Strands runs one invocation at a time per `Agent`, so the server keeps a `StreamingAgentPool` with one agent per source (a user, or another agent that streams to yours). Agents are built on first use and evicted after `agent_idle_ttl_seconds`. Your factory runs once per source, so each pooled agent builds its own model client. The MCP client, the conversation repository and the `MemoryManager` stay shared, so a user's buffered and streamed turns see the same job history. A synchronous factory runs on a dedicated worker thread, one build at a time, so building a new user's agent does not stall live streams; it has no running event loop there. Each streamed final response is persisted back to the chat.
+
+**Long silent tools**: a tool that runs for minutes sends nothing on the stream, so an idle timeout between the agent and the client can cut it. With `StreamingConfig(keepalive_seconds=30)`, the stream sends an AG-UI `CUSTOM` event named `keepalive` (value `{}`) after 30 seconds without a frame. It is off by default. Choose a number below the shortest idle timeout on the way, and first check that your client ignores a `CUSTOM` name that it does not know. The event is not stored in the chat and does not extend `turn_timeout_seconds`. It is sent on an orchestrator's stream, not on a subagent's.
+
+**Tool arguments**: by default the user sees the arguments of every tool call, live and after a reload. To hide them for some tools, or to show only a part, set one or both of:
+
+```python
+def show(tool_name, arguments):
+    """Return the arguments to show; {} shows only the tool's name."""
+    arguments.pop("password", None)
+    return arguments
+
+StreamingConfig(argument_hidden_tools={"connect_database"}, tool_argument_sanitizer=show)
+```
+
+Both apply to the live stream and to the stored copy. The tool and the model keep the full arguments. If the function raises or returns something that is not a mapping, only the tool's name is shown. With a function set, the arguments of a call arrive in one event when the call is complete. Tool names must match exactly; to cover a call whose name the model got wrong, use the function. Both options cover the chat of an orchestrator: the agent's own logs, and a subagent's stream to another agent, can still hold the full arguments.
+
+**Side-effect tools next to the answer**: a model often calls a tool such as `suggest_replies` in the same message as its answer, and then ends the turn without more text. The answer then counts as narration before a tool call, and the turn has no final response. Name such tools in `trailing_tools`:
+
+```python
+StreamingConfig(trailing_tools={"suggest_replies", "create_worklog", "update_job_plan_step"})
+```
+
+Calls of these tools are neither streamed nor stored. When a message calls only such tools and the model then ends the turn without text, the text of that message becomes the final response, with the turn's suggestions. When an A2UI surface is still to be delivered at that point, the surface is the final response, as without the option. List only tools whose result the user does not need to see. This applies to streamed turns, not to `message/send`.
 
 **Concurrency contract**: with streaming on, several users' turns run concurrently on one event loop. Tools and hooks must not keep per-request state in module-level or class-level mutable globals; use a `contextvars.ContextVar` or the per-request `ToolContext` / `invocation_state` instead.
 
