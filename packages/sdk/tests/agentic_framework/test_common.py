@@ -11,7 +11,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from agent_builder_sdk.agentic_framework import common
-from agent_builder_sdk.errors import InternalBaseAgentError, UserBaseAgentError
+from agent_builder_sdk.errors import BaseAgentError, InternalBaseAgentError, UserBaseAgentError
 from agent_builder_types import type_defs as abt
 
 
@@ -338,6 +338,17 @@ def test_raise_for_s3_error_response_access_denied(is_managed_bucket, expected_e
 
     with pytest.raises(expected_error, match=expected_message):
         common.raise_for_s3_error_response(400, response_text, is_managed_bucket)
+
+
+@pytest.mark.parametrize("is_managed_bucket", [True, False])
+@pytest.mark.parametrize("status", [403, 503])
+@pytest.mark.parametrize(
+    "text", ["<Error><Code>AccessDenied</Code></Error>", "<Other/>", "not xml", ""]
+)
+def test_every_s3_error_carries_its_http_status(text: str, status: int, is_managed_bucket: bool):
+    with pytest.raises(BaseAgentError) as e:
+        common.raise_for_s3_error_response(status, text, is_managed_bucket)
+    assert e.value.status_code == status
 
 
 @pytest.mark.parametrize("is_managed_bucket", [True, False])

@@ -11,8 +11,10 @@ from urllib3.util.retry import Retry
 from agent_builder_sdk import logging_config
 from agent_builder_sdk.agentic_framework import common
 from agent_builder_sdk.agentic_framework.agent_registry import AgentRegistry
+from agent_builder_sdk.agentic_framework.artifact_store import ArtifactStore
 from agent_builder_sdk.checkpoint.checkpoint_manager import CheckpointManager
 from agent_builder_sdk.checkpoint.checkpoint_repository import CheckpointRepository
+from agent_builder_sdk.errors import InternalBaseAgentError
 from agent_builder_sdk.util.redact import TransferErrorFilter
 
 # Port 1 refuses the connection. The signature and the token are made up.
@@ -122,6 +124,27 @@ def test_failed_checkpoint_transfer_logs_no_presigned_values(log_output, tmp_pat
     assert "FAKETOKEN" not in text and "FAKESIG" not in text
     assert "/key?X-Amz-Security-Token=<redacted>&X-Amz-Signature=<redacted>" in text
     assert "MaxRetryError" in text and "checkpoint_manager.py" in text
+
+
+def test_download_url_is_not_logged_and_is_scrubbed_when_a_caller_logs_it(log_output):
+    client = mock.Mock()
+    client.create_artifact_download_url.return_value = {"s3preSignedUrl": PRESIGNED_URL, "requestHeaders": {}}
+    store = ArtifactStore(workspace_id="ws", job_id="job", agent_instance_id="agent", client=client)
+    log_output("DEBUG")
+    with mock.patch.object(store, "_create_request_context", return_value={}):
+        response = store.create_download_url("a1")
+        assert "127.0.0.1" not in log_output.read()
+        logging.getLogger("any.agent").info("got %s", response)
+        text = log_output.read()
+        assert "127.0.0.1" in text and "FAKETOKEN" not in text and "FAKESIG" not in text
+        client.create_artifact_upload_url.return_value = {"artifactId": "a1", **response}
+        client.get_artifact_metadata.return_value = {"artifact": {}}
+        with pytest.raises(InternalBaseAgentError) as e:
+            store.upload_artifact(b"x", "digest", category_type="STATE", file_type="ZIP")
+    assert e.value.artifact_id == "a1"
+    assert "127.0.0.1" not in str(e.value)
+    text = log_output.read()
+    assert "MaxRetryError" in text and "FAKETOKEN" not in text and "FAKESIG" not in text
 
 
 @pytest.mark.parametrize("reply", ["not xml FAKETOKEN", "<Error><Token-0>FAKETOKEN</Token-0></Error>\ntrailing"])

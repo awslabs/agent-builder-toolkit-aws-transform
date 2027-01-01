@@ -357,3 +357,22 @@ def test_two_writes_to_one_path_at_once_each_leave_a_whole_file(tmp_path: Path) 
 
     assert Path(destination).read_bytes() == b"first write"
     assert os.listdir(tmp_path) == ["f.zip"]
+
+
+def test_a_refused_transfer_carries_the_http_status(s3: _LoopbackS3, tmp_path: Path) -> None:
+    s3.responses = [_NO_SUCH_KEY, _NO_SUCH_KEY]
+    for transfer in (
+        lambda: common.upload_from_presigned_url(s3.presigned, b"x"),
+        lambda: common.download_from_presigned_url(s3.presigned, str(tmp_path / "f")),
+    ):
+        with pytest.raises(InternalBaseAgentError) as e:
+            transfer()
+        assert e.value.status_code == 404
+
+
+def test_a_transfer_with_no_reply_has_no_http_status(fast_backoff: None) -> None:
+    with pytest.raises(InternalBaseAgentError) as e:
+        common.upload_from_presigned_url(
+            {"s3preSignedUrl": "https://127.0.0.1:1/a", "requestHeaders": {}}, b"x"
+        )
+    assert e.value.status_code is None

@@ -22,7 +22,7 @@ from defusedxml import ElementTree as DefusedElementTree
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from agent_builder_sdk.errors import InternalBaseAgentError, UserBaseAgentError
+from agent_builder_sdk.errors import BaseAgentError, InternalBaseAgentError, UserBaseAgentError
 from agent_builder_types.type_defs import (
     CreateArtifactDownloadUrlResponseTypeDef,
     CreateArtifactUploadUrlResponseTypeDef,
@@ -268,9 +268,17 @@ def handle_boto_error(error: ClientError) -> None:
 
 
 def raise_for_s3_error_response(status: int, text: str, is_managed_bucket: bool = True) -> None:
+    """Raise for an S3 error reply, with the HTTP status as ``status_code`` on the error."""
     if status < 400:
         return
+    try:
+        _raise_s3_error(status, text, is_managed_bucket)
+    except BaseAgentError as e:
+        e.status_code = status
+        raise
 
+
+def _raise_s3_error(status: int, text: str, is_managed_bucket: bool) -> None:
     try:
         root = DefusedElementTree.fromstring(text)
         if root.tag != "Error":

@@ -1,7 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
+from typing import Optional
+
+
 class BaseAgentError(Exception):
-    """Exception from BaseAgent."""
+    """Exception from BaseAgent.
+
+    Attributes:
+        status_code: HTTP status of the storage error reply that caused the error, else None.
+        artifact_id: Artifact that a failed ``ArtifactStore.upload_artifact`` was for, else None.
+    """
+
+    status_code: Optional[int] = None
+    artifact_id: Optional[str] = None
 
 
 class ClientBaseAgentError(BaseAgentError):
