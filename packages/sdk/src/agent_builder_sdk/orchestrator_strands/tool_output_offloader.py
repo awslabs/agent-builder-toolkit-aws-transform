@@ -121,7 +121,9 @@ def _with_json_on_short_lines(block: ToolResultContent) -> ToolResultContent:
 
 
 def _with_content(result: ToolResult, content: List[ToolResultContent]) -> ToolResult:
-    return ToolResult(toolUseId=result["toolUseId"], status=result["status"], content=content)
+    replaced = result.copy()
+    replaced["content"] = content
+    return replaced
 
 
 class ToolOutputOffloader(ContextOffloader):

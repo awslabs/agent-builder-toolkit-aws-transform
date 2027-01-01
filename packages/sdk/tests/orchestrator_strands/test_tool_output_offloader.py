@@ -287,6 +287,17 @@ async def test_small_result_is_untouched(tmp_path: Path) -> None:
     assert _files(tmp_path) == []
 
 
+@pytest.mark.parametrize("text", ["small", BIG])
+async def test_result_without_a_status_stays_in_context(tmp_path: Path, text: str) -> None:
+    agent, _ = _agent(tmp_path)
+    event = _event(agent, [{"text": text}])
+    event.result = {"toolUseId": "tu-1", "content": [{"text": text}]}
+
+    await agent.hooks.invoke_callbacks_async(event)
+
+    assert event.result == {"toolUseId": "tu-1", "content": [{"text": text}]}
+
+
 async def test_json_result_is_offloaded_and_retrieved_whole(tmp_path: Path) -> None:
     agent, offloader = _agent(tmp_path)
     payload = {"stdout": BIG}
