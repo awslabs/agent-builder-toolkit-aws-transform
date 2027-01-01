@@ -28,8 +28,8 @@ dependencies = [
     # breaking release (see issue #77). Widen once verified against 2.x.
     "mcp>=1.0,<2.0",
     # 1.50.2 keeps every thinking block and its own signature when a turn has several
-    # (Claude 5.5 does); earlier versions drop or corrupt them.
-    "strands-agents>=1.50.2",
+    # (Claude 5.5 does); earlier versions drop or corrupt them. 1.51.0 adds BeforeToolsEvent.
+    "strands-agents>=1.51.0",
     "strands-agents-tools>=0.2",
     "uvicorn>=0.20",
     "structlog",

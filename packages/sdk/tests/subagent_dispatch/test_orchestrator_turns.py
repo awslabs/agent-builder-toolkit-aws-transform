@@ -68,7 +68,10 @@ class _ScriptedModel(Model):
             yield {"contentBlockStop": {}}
             yield {"messageStop": {"stopReason": "end_turn"}}
             return
-        name, arguments = response
+        name, arguments, *texts = response
+        for text in texts:
+            yield {"contentBlockDelta": {"delta": {"text": text}}}
+            yield {"contentBlockStop": {}}
         tool_use = {"toolUseId": f"use-{len(self.seen)}", "name": name}
         yield {"contentBlockStart": {"start": {"toolUse": tool_use}}}
         yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(arguments)}}}}

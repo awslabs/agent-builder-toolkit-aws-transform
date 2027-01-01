@@ -3,5 +3,6 @@
 """Give steps of the job plan to registered subagents, and close each step when its subagent ends."""
 
 from .dispatcher import SubagentDispatcher
+from .progress import StepProgressHook
 
-__all__ = ["SubagentDispatcher"]
+__all__ = ["StepProgressHook", "SubagentDispatcher"]

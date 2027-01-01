@@ -3,6 +3,7 @@
 """Dispatch of plan steps to registered subagents, with a durable record for each step."""
 
 import asyncio
+import json
 import logging
 import re
 import threading
@@ -227,8 +228,11 @@ class SubagentDispatcher:
         task = await self._claim(plan_step_id, agent_id, brief)
         # A task of its own, so that _release gets the instance also when the turn is cancelled
         # during the call.
+        agent_input = json.dumps({"planStepId": plan_step_id})  # StepProgressHook reads it.
         invoked = asyncio.ensure_future(
-            asyncio.to_thread(lambda: get_agent_instance_manager().invoke_agent(agent_id))
+            asyncio.to_thread(
+                lambda: get_agent_instance_manager().invoke_agent(agent_id, agent_input)
+            )
         )
         try:
             instance_id = await asyncio.shield(invoked)

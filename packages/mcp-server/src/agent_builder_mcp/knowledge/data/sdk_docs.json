@@ -253,7 +253,7 @@
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
     "docstring": "Manages agent instance lifecycle operations.",
     "signature": "AgentInstanceManager(**kwargs)",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  invoke_agent(agent_id: str) -> str\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict\n  get_status(agent_instance_id: str) -> dict\n  update_status(agent_instance_id: str, status: str, status_reason: Optional[str] = None, agent_output: Optional[Union[str, Dict[str, str]]] = None) -> dict\n  invoke_agent(agent_id: str, agent_input: Optional[str] = None) -> str\n  stop_agent(agent_instance_id: str) -> dict\n  set_running(agent_instance_id: str) -> dict\n  set_stopped(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_failed(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_idle(agent_instance_id: str, reason: Optional[str] = None) -> dict\n  set_completed(agent_instance_id: str, reason: Optional[str] = None, agent_output: Optional[str] = None) -> dict\n  restore(agent_id: str, agent_type: str) -> dict\n  is_invoked() -> bool"
   },
   {
     "name": "AgentInstanceManager.get_status",
@@ -268,8 +268,8 @@
     "kind": "method",
     "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
-    "docstring": "Start a new instance of a registered agent.\n\nArgs:\n    agent_id: The ID of the registered agent. Its latest active version is used.\n\nReturns:\n    str: The ID of the new agent instance.\n\nRaises:\n    Exception: If there's an error invoking the agent.",
-    "signature": "invoke_agent(agent_id: str) -> str"
+    "docstring": "Start a new instance of a registered agent.\n\nArgs:\n    agent_id: The ID of the registered agent. Its latest active version is used.\n    agent_input: The input of the instance, which its GetAgentInstance response returns.\n\nReturns:\n    str: The ID of the new agent instance.\n\nRaises:\n    Exception: If there's an error invoking the agent.",
+    "signature": "invoke_agent(agent_id: str, agent_input: Optional[str] = None) -> str"
   },
   {
     "name": "AgentInstanceManager.is_invoked",
@@ -835,7 +835,15 @@
     "module": "agent_builder_sdk.agentic_framework.job_manager",
     "docstring": "Manages job lifecycle operations.",
     "signature": "JobManager(**kwargs)",
-    "description": "Extends: AgenticApiHelper\n\nMethods:\n  update_job_status(status: JobStatus, status_info: Optional[Dict[str, Any]] = None) -> dict\n  get_job_status() -> str\n  transition_to_executing_if_assessing() -> None"
+    "description": "Extends: AgenticApiHelper\n\nMethods:\n  update_job_status(status: JobStatus, status_info: Optional[Dict[str, Any]] = None) -> dict\n  get_job_status() -> str\n  create_worklog(plan_step_id: str, description: str) -> None\n  transition_to_executing_if_assessing() -> None"
+  },
+  {
+    "name": "JobManager.create_worklog",
+    "kind": "method",
+    "file": "agent_builder_sdk/agentic_framework/job_manager.py",
+    "module": "agent_builder_sdk.agentic_framework.job_manager",
+    "docstring": "Add a row to the worklog of a plan step. The user of the job sees it.\n\nArgs:\n    plan_step_id: The ID of the plan step.\n    description: The text of the row, 1 to 250 characters.\n\nRaises:\n    Exception: If there's an error creating the row",
+    "signature": "create_worklog(plan_step_id: str, description: str) -> None"
   },
   {
     "name": "JobManager.get_job_status",
@@ -4696,6 +4704,23 @@
     "module": "agent_builder_sdk.subagent_dispatch.dispatcher",
     "docstring": "Stop the subagent that works on a plan step. You get no turn for it afterwards.\n\nArgs:\n    plan_step_id: The ID of the plan step that you dispatched.",
     "signature": "async stop_subagent(plan_step_id: str) -> str"
+  },
+  {
+    "name": "StepProgressHook",
+    "kind": "class",
+    "file": "agent_builder_sdk/subagent_dispatch/progress.py",
+    "module": "agent_builder_sdk.subagent_dispatch.progress",
+    "docstring": "Writes what a subagent says before its tool calls to the worklog of its plan step.\n\nAdd it to a subagent that ``SubagentDispatcher`` gives plan steps to::\n\n    subagent.hooks.add_hook(StepProgressHook())\n\nThe user of the job sees the rows while the subagent works, and the orchestrator runs no turn\nfor them. The text of a model call without a tool call is not a row. A row that cannot be\nwritten is logged, and the turn goes on. An agent that got no plan step writes no rows.",
+    "signature": "StepProgressHook() -> None",
+    "description": "Extends: HookProvider\n\nMethods:\n  register_hooks(registry: HookRegistry, **kwargs: Any) -> None"
+  },
+  {
+    "name": "StepProgressHook.register_hooks",
+    "kind": "method",
+    "file": "agent_builder_sdk/subagent_dispatch/progress.py",
+    "module": "agent_builder_sdk.subagent_dispatch.progress",
+    "docstring": "",
+    "signature": "register_hooks(registry: HookRegistry, **kwargs: Any) -> None"
   },
   {
     "name": "get_subagent",

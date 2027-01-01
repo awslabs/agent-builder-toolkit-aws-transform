@@ -256,7 +256,16 @@ class TestAgentInstanceManager:
 
         [call] = agent_instance_manager.client.invoke_agent.call_args_list
         assert call.kwargs["agentId"] == "schema-agent"
+        assert "inputPayload" not in call.kwargs
         assert call.kwargs["requestContext"]["agentInstanceId"] == "test-agent"
+
+    def test_invoke_agent_sends_the_input(self, agent_instance_manager):
+        agent_instance_manager.client.invoke_agent.return_value = {"agentInstanceId": "new-1"}
+
+        agent_instance_manager.invoke_agent("schema-agent", '{"planStepId": "1"}')
+
+        call = agent_instance_manager.client.invoke_agent.call_args
+        assert call.kwargs["inputPayload"] == {"serializedPayload": '{"planStepId": "1"}'}
 
     def test_invoke_agent_raises_the_client_error(self, agent_instance_manager):
         agent_instance_manager.client.invoke_agent.side_effect = ClientError(

@@ -10,6 +10,7 @@ import pytest
 from agent_builder_sdk.agentic_framework import a2a_manager, agent_lifecycle
 from agent_builder_sdk.agentic_framework.client_factory import create_agentic_api_client
 from agent_builder_sdk.subagent_dispatch import dispatcher as dispatcher_module
+from agent_builder_sdk.subagent_dispatch import progress as progress_module
 
 
 class FakePlatform:
@@ -41,6 +42,7 @@ class FakePlatform:
                 "agentInstanceId": instance_id,
                 "agentType": "SUB_AGENT",
                 "agentInstanceStatus": self.start_status,
+                "agentInput": request.get("inputPayload"),
             }
             return {"agentInstanceId": instance_id}
         if operation == "GetAgentInstance":
@@ -81,7 +83,7 @@ def platform(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: Any) -> Iterator
     caches = (agent_lifecycle.get_agent_instance_manager, a2a_manager.get_a2a_manager)
     for cache in caches:
         cache.cache_clear()
-    for module in (agent_lifecycle, a2a_manager, dispatcher_module):
+    for module in (agent_lifecycle, a2a_manager, dispatcher_module, progress_module):
         monkeypatch.setattr(module, "get_agentic_api_client", lambda: client)
     monkeypatch.setattr(dispatcher_module, "READY_POLL_SECONDS", 0.01)
     yield fake

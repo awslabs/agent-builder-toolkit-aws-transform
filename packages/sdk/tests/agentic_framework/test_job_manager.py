@@ -70,6 +70,21 @@ class TestJobManager:
         with pytest.raises(Exception, match="API error"):
             job_manager.update_job_status(JobStatus.EXECUTING)
 
+    def test_create_worklog_adds_a_row_to_the_step(self, job_manager, mock_client):
+        job_manager.create_worklog("0001-step", "Read 3 files")
+
+        request = mock_client.create_worklog.call_args[1]
+        assert request["worklog"]["description"] == "Read 3 files"
+        assert request["worklog"]["attributeMap"] == {"STEP_ID": "0001-step"}
+        assert request["worklog"]["timestamp"].tzinfo is not None
+        assert request["requestContext"]["agentInstanceId"] == job_manager.agent_instance_id
+
+    def test_create_worklog_raises_the_error_of_the_service(self, job_manager, mock_client):
+        mock_client.create_worklog.side_effect = Exception("API error")
+
+        with pytest.raises(Exception, match="API error"):
+            job_manager.create_worklog("0001-step", "Read 3 files")
+
     def test_update_job_status_skipped_when_terminal(self, job_manager, mock_client):
         """Test UpdateJobStatus is skipped when the job is already in a terminal state."""
         for terminal_status in ("COMPLETED", "FAILED", "STOPPED"):
