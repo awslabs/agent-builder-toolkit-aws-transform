@@ -10,7 +10,7 @@ by the runner (see `e2e/README.md`).
 {
   "id": "artifact-url-and-links",
   "title": "A failed artifact upload is tried again, then fetched by URL",
-  "pr": 999999,
+  "pr": 162,
   "agent": "arturl-",
   "chat_label": "Artifact URL Demo",
   "workspace": "toolkit-pr-e2e",
