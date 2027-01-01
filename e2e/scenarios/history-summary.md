@@ -10,7 +10,7 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
 {
   "id": "history-summary",
   "title": "A long conversation is summarized and the summary is stored",
-  "pr": 999999,
+  "pr": 173,
   "agent": "summary-",
   "chat_label": "Summary Demo",
   "workspace": "toolkit-pr-e2e",
