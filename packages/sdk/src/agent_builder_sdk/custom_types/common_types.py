@@ -5,7 +5,10 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+
+if TYPE_CHECKING:
+    from .response_types import SendMessageOutput  # noqa: F401
 
 
 @dataclass
@@ -98,5 +101,15 @@ class InvocationRequest:
     message: A2AMessage
 
 
-# Backward compatibility: SendMessageOutput moved to response_types.py
-from .response_types import SendMessageOutput  # noqa: F401, E402
+if not TYPE_CHECKING:  # a visible __getattr__ makes type checkers accept every name
+
+    def __getattr__(name: str) -> Any:
+        """Backward compatibility: SendMessageOutput moved to response_types.py.
+
+        Resolved on first access (PEP 562): response_types and task_types import this module.
+        """
+        if name == "SendMessageOutput":
+            from .response_types import SendMessageOutput
+
+            return SendMessageOutput
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
