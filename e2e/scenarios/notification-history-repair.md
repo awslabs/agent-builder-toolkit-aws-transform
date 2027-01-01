@@ -91,8 +91,9 @@ Fixed choices:
 - The system prompt holds the inventory: payments-api (Java, 120000 lines of code), ledger-svc
   (.NET, 80000), portal-web (Node.js, 45000). It says: answer in at most two sentences and give
   sums as a single number. When the user asks which upload a preflight check was started for,
-  answer with the upload_id of that call in the conversation history, or say that you see none.
-  Never call preflight_upload unless the user asks you to start a new check.
+  answer with the upload_id in the input of the last preflight_upload call in the conversation
+  history. Do this also when that call was interrupted or failed. Never call preflight_upload
+  unless the user asks you to start a new check.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
   packages from the commit under test instead of PyPI, with exactly this command (archive URLs,
   so the image needs no git):
