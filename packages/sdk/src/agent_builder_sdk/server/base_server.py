@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
@@ -112,6 +113,11 @@ class BaseServer(ABC):
         if self.initialized:
             logger.info("Agent already initialized. Skipping initialization.")
             return
+
+        if self.context is None:
+            # First request of the session. AgentCore Runtime V2 starts every session from one
+            # memory snapshot, which holds the state of ``random``.
+            random.seed()
 
         # Only AgentCore initialization from request - MDE is already initialized in _startup()
         if request and self.is_jsonrpc_request(request):
