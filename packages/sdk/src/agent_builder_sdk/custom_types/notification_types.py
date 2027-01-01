@@ -41,6 +41,7 @@ class AgentInstanceStatus(Enum):
     INVOKING = "INVOKING"
     INVOKED = "INVOKED"
     RUNNING = "RUNNING"
+    IDLE = "IDLE"
     FAILED = "FAILED"
     UNRESPONSIVE = "UNRESPONSIVE"
     STOPPING = "STOPPING"

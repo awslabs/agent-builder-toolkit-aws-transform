@@ -127,6 +127,26 @@ class AgentInstanceManager(AgenticApiHelper):
             )
             raise
 
+    def invoke_agent(self, agent_id: str) -> str:
+        """Start a new instance of a registered agent.
+
+        Args:
+            agent_id: The ID of the registered agent. Its latest active version is used.
+
+        Returns:
+            str: The ID of the new agent instance.
+
+        Raises:
+            Exception: If there's an error invoking the agent.
+        """
+        try:
+            request = self._inject_request_context({"agentId": agent_id})
+            return self.client.invoke_agent(**request)["agentInstanceId"]
+
+        except Exception:
+            logger.error(f"Encountering error when invoking agent[{agent_id}]")
+            raise
+
     def stop_agent(self, agent_instance_id: str) -> dict:
         """Stop the agent instance by its ID.
 

@@ -8,11 +8,16 @@ Tests high-level queue coordination and health monitoring.
 import asyncio
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from agent_builder_sdk.message_queue.interface import (
+    QueueRequest,
     QueueResponse,
     RequestPriority,
+    RequestQueue,
     RequestStatus,
 )
 from agent_builder_sdk.message_queue.local_queue import LocalRequestQueue, LocalResponseStore
@@ -553,3 +558,123 @@ class TestQueueServiceCoverage(unittest.TestCase):
             self.assertIsNotNone(request_id)
 
         asyncio.run(run_test())
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> QueueService:
+    return QueueService(storage_path=str(tmp_path))
+
+
+async def test_a_request_takes_the_id_of_its_caller(service: QueueService) -> None:
+    assert await service.submit_request("run", request_id="step-7") == "step-7"
+
+    assert await service.get_request_status("step-7") is RequestStatus.PENDING
+
+
+@pytest.mark.parametrize("finished", [False, True])
+async def test_an_id_that_the_queue_holds_is_refused(service: QueueService, finished: bool) -> None:
+    """The first request stays as it is, also when it has finished."""
+    await service.submit_request("first", request_id="step-7")
+    if finished:
+        await service.request_queue.dequeue()
+        await service.request_queue.update_request_status("step-7", RequestStatus.COMPLETED)
+
+    with pytest.raises(ValueError, match="step-7"):
+        await service.submit_request("second", request_id="step-7")
+
+    kept = await service.request_queue.get_request("step-7")
+    assert kept is not None and kept.message == "first"
+    assert await service.request_queue.size() == (0 if finished else 1)
+
+
+async def test_enqueue_runs_a_request_with_a_known_id_again(service: QueueService) -> None:
+    """Only ``submit_request`` with a ``request_id`` refuses an ID that the queue holds."""
+    queue = service.request_queue
+    await queue.enqueue(QueueRequest(request_id="step-7", message="first"))
+    await queue.dequeue()
+
+    assert await queue.enqueue(QueueRequest(request_id="step-7", message="again")) is True
+
+    again = await queue.dequeue()
+    assert again is not None and again.message == "again"
+
+
+async def test_a_queue_without_enqueue_new_takes_requests_without_an_id(tmp_path: Path) -> None:
+    """``enqueue_new`` is not abstract, so a queue written before it existed stays valid."""
+
+    class OldQueue(LocalRequestQueue):
+        enqueue_new = RequestQueue.enqueue_new
+
+    service = QueueService(request_queue=OldQueue(str(tmp_path)), storage_path=str(tmp_path))
+
+    assert await service.submit_request("run")
+    with pytest.raises(NotImplementedError, match="OldQueue"):
+        await service.submit_request("run", request_id="step-7")
+
+
+async def test_submit_request_carries_reply_expected_in_the_context(service: QueueService) -> None:
+    await service.submit_request("waited for")
+    await service.submit_request("not waited for", reply_expected=False)
+
+    contexts = [(await service.request_queue.dequeue()).context for _ in range(2)]
+    assert [context["reply_expected"] for context in contexts] == [True, False]
+
+
+async def test_a_waiting_request_is_withdrawn_and_never_runs(service: QueueService) -> None:
+    await service.submit_request("run", request_id="step-7")
+
+    assert await service.withdraw_request("step-7") is True
+
+    assert await service.request_queue.dequeue() is None
+    withdrawn = await service.request_queue.get_request("step-7")
+    assert withdrawn is not None and withdrawn.status is RequestStatus.FAILED
+    assert withdrawn.error_message == "Withdrawn before it started"
+    assert withdrawn.completed_at is not None
+
+
+async def test_a_pending_request_outside_the_queue_order_is_withdrawn(
+    service: QueueService, tmp_path: Path
+) -> None:
+    """A worker that puts a request back to PENDING, to run it later, sees FAILED before it does."""
+    await service.submit_request("run", request_id="step-7")
+    await service.request_queue.dequeue()
+    await service.request_queue.update_request_status("step-7", RequestStatus.PENDING)
+
+    assert await service.withdraw_request("step-7") is True
+
+    for queue in (service, QueueService(storage_path=str(tmp_path))):
+        assert await queue.get_request_status("step-7") is RequestStatus.FAILED
+        assert await queue.request_queue.dequeue() is None
+
+
+async def test_a_withdrawn_request_stays_withdrawn_after_a_restart(
+    service: QueueService, tmp_path: Path
+) -> None:
+    await service.submit_request("run", request_id="step-7")
+    await service.withdraw_request("step-7")
+
+    restarted = QueueService(storage_path=str(tmp_path))
+
+    assert await restarted.request_queue.dequeue() is None
+
+
+async def test_a_started_or_unknown_request_is_not_withdrawn(service: QueueService) -> None:
+    await service.submit_request("run", request_id="step-7")
+    await service.request_queue.dequeue()
+
+    assert await service.withdraw_request("step-7") is False
+    assert await service.withdraw_request("unknown") is False
+
+    assert await service.get_request_status("step-7") is RequestStatus.PROCESSING
+
+
+async def test_a_queue_without_withdraw_says_so(tmp_path: Path) -> None:
+    """``withdraw`` is not abstract, so a queue written before it existed stays valid."""
+
+    class OldQueue(LocalRequestQueue):
+        withdraw = RequestQueue.withdraw
+
+    service = QueueService(request_queue=OldQueue(str(tmp_path)), storage_path=str(tmp_path))
+
+    with pytest.raises(NotImplementedError, match="OldQueue"):
+        await service.withdraw_request("step-7")

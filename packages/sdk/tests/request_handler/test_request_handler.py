@@ -683,6 +683,30 @@ async def test_an_unstored_user_turn_runs_with_a_deadline_but_without_a_note(
     assert seen["note"] is None
 
 
+async def test_a_user_turn_that_nobody_waits_for_has_no_deadline_note_or_shared_chips(
+    agent_result: AgentResult,
+) -> None:
+    """Its chips stay on its own response: the next message/send reply is for another turn."""
+    clear_suggestions()
+    handler = _user_handler()
+    request = _chat_user_request()
+    request.context["reply_expected"] = False
+    seen: dict[str, Any] = {}
+
+    async def process(_request: Any) -> AgentResult:
+        seen["deadline"], seen["note"] = turn_deadline.get(), turn_error_note.get()
+        seen["persist"] = conversation_persist.get()
+        add_suggestions(["Tell me more"])
+        return agent_result
+
+    await _run_one_turn_for(handler, request, process)
+
+    assert seen == {"deadline": None, "note": None, "persist": True}
+    assert get_and_consume_suggestions() is None
+    response = await handler.response_store.get_response(request.request_id)
+    assert response.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Tell me more"]
+
+
 async def test_one_worker_links_a_finished_turn_and_ends_a_failed_one_with_its_note(
     agent_result: AgentResult,
 ) -> None:
