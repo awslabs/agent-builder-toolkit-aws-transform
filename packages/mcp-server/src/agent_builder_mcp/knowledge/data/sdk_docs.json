@@ -3983,7 +3983,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/server/agent_runtime_server.py",
     "module": "agent_builder_sdk.server.agent_runtime_server",
-    "docstring": "Handle stop agent request for orchestrator agents.\n\nRuns the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.\nAttempts to stop all subagents first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
+    "docstring": "Handle stop agent request for orchestrator agents.\n\nRuns the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.\nAttempts to stop all subagents that have not ended first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
     "signature": "async handle_stop(params: Dict[str, Any]) -> Dict[str, Any]"
   },
   {

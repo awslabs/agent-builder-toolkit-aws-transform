@@ -784,12 +784,12 @@ class TestWaitForAgentNonInvoking:
 
     @mock.patch("agent_builder_sdk.agentic_framework.agent_lifecycle.get_agent_status")
     @mock.patch("asyncio.sleep")
-    @mock.patch("time.monotonic")
-    async def test_timeout_while_invoking(self, mock_monotonic, mock_sleep, mock_get_status):
+    @mock.patch("agent_builder_sdk.agentic_framework.agent_lifecycle.time")
+    async def test_timeout_while_invoking(self, mock_time, mock_sleep, mock_get_status):
         """Test timeout when agent remains in INVOKING state."""
         mock_get_status.return_value = "INVOKING"
         # Mock time.monotonic to simulate timeout after 2 seconds
-        mock_monotonic.side_effect = [0, 0.5, 1.0, 1.5, 2.5]  # Exceeds 2 second timeout
+        mock_time.monotonic.side_effect = [0, 0.5, 1.0, 1.5, 2.5]  # Exceeds 2 second timeout
 
         result = await wait_for_agent_non_invoking("workspace", "job", "agent", timeout=2)
 

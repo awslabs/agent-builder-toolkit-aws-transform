@@ -29,6 +29,8 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 
 from agent_builder_sdk.agentic_framework.agent_lifecycle import (
+    _live_subagents,
+    _run_in_stop_thread,
     get_subagent_instances,
     shutdown_base_orchestrator_agent_instance,
     shutdown_subagent_instance,
@@ -135,6 +137,17 @@ class HitlTaskProcessor:
         }
 
 
+def _stop_agents(agent_instance_id: str) -> int:
+    """Stop the subagents that have not ended, then the orchestrator. Return the subagent count."""
+    stopped_count = 0
+    for subagent_id in _live_subagents(get_subagent_instances, agent_instance_id):
+        if shutdown_subagent_instance(subagent_id):
+            stopped_count += 1
+
+    shutdown_base_orchestrator_agent_instance()
+    return stopped_count
+
+
 class OrchAgentStopProcessor:
     """Default processor for orchestrator agent stop event notifications.
 
@@ -190,14 +203,7 @@ class OrchAgentStopProcessor:
             logger.exception("Agent stop callback failed")
 
         agent_instance_id = detail.orch_agent_instance_id
-        subagents = get_subagent_instances(agent_instance_id)
-
-        stopped_count = 0
-        for subagent in subagents:
-            if shutdown_subagent_instance(subagent["agentInstanceId"]):
-                stopped_count += 1
-
-        shutdown_base_orchestrator_agent_instance()
+        stopped_count = await _run_in_stop_thread(_stop_agents, agent_instance_id)
 
         return {
             "message": f"Stopped the orchestration agent and {stopped_count} subagent(s)",

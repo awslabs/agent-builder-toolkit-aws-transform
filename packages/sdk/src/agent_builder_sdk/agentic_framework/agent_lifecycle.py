@@ -5,11 +5,13 @@ Agent lifecycle management using agentic framework.
 """
 
 import asyncio
+import contextvars
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union
 
 import botocore
 
@@ -18,6 +20,55 @@ from agent_builder_sdk.agentic_framework.client_factory import get_agentic_api_c
 from agent_builder_sdk.env_var import get_agent_context_from_env
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+# Statuses of an agent instance that does no more work. STOPPING or UNRESPONSIVE may still run.
+_ENDED_AGENT_STATUSES = frozenset({"COMPLETED", "FAILED", "STOPPED"})
+
+# One thread, so that the calls of stops and the status reads of setups run one after another. Not
+# the shared pool, which sync tools can fill.
+_stop_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-stop")
+
+
+async def _run_in_stop_thread(function: Callable[..., T], *args: str) -> T:
+    """Run ``function``, which makes blocking calls, off the event loop and after a running stop.
+
+    A setup reads the agent status this way, so that it gets the status that the stop leaves.
+    """
+    return await asyncio.get_running_loop().run_in_executor(
+        _stop_executor, contextvars.copy_context().run, function, *args
+    )
+
+
+def _live_subagents(
+    list_subagents: Callable[[str], List[Dict[str, str]]], agent_instance_id: str
+) -> Iterator[str]:
+    """Yield the ID of each subagent that has not ended, for a stop.
+
+    Lists again after the caller has stopped them, because a turn that still runs can start more.
+    """
+    seen: set[str] = set()
+    subagents = list_subagents(agent_instance_id)
+    while True:
+        live = []
+        for subagent in subagents:
+            subagent_id = subagent["agentInstanceId"]
+            if subagent_id in seen:
+                continue
+            seen.add(subagent_id)
+            if subagent.get("agentInstanceStatus") in _ENDED_AGENT_STATUSES:
+                logger.info(f"Subagent {subagent_id} has already ended, skipping shutdown")
+            else:
+                live.append(subagent_id)
+        if not live:
+            return
+        yield from live
+        try:
+            subagents = list_subagents(agent_instance_id)
+        except Exception as e:
+            logger.warning(f"Cannot list the subagents again: {e}")
+            return
 
 
 class AgentInstanceManager(AgenticApiHelper):
@@ -404,7 +455,9 @@ async def wait_for_agent_non_invoking(
     while (time.monotonic() - start_time) < timeout:
         attempt += 1
         try:
-            status = get_agent_status(workspace_id, job_id, agent_instance_id)
+            status = await _run_in_stop_thread(
+                get_agent_status, workspace_id, job_id, agent_instance_id
+            )
 
             if status != "INVOKING":
                 logger.info(

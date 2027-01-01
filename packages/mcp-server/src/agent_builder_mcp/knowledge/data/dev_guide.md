@@ -4578,6 +4578,8 @@ Agent Builder Base Agent SDK readme https://github.com/awslabs/agent-builder-too
 | message/send | A2A messaging | metadata.ATX_A2A.AgentInitializationContext |
 | tasks/get | Task retrieval | metadata.ATX_A2A.AgentInitializationContext (metadata.agentInitializationContext is still accepted) |
 
+Stop requests: `AgentRuntimeServer` handles `atx_agent/stop` requests one at a time. It skips subagents that have already ended, then stops the orchestrator. A repeated request gets the result of the first one. If the orchestrator could not be stopped, the next request tries again.
+
 | Endpoint | Method | Purpose | Usage |
 | --- | --- | --- | --- |
 | /ping | GET | Health check | Service monitoring |

@@ -4,6 +4,7 @@
 Abstract base server interface.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Optional
 
 from fastapi import FastAPI, HTTPException
@@ -70,6 +72,13 @@ class BaseServer(ABC):
     # Streaming opt-in switch, shared by all servers: None = off. A subclass that supports
     # streaming sets it (AgentRuntimeServer does in __init__) and overrides _build_streaming_runtime.
     streaming_config: Optional["StreamingConfig"] = None
+    # The result of the stop that stopped the agent. Repeated stop requests get it.
+    _stop_result: Optional[Dict[str, Any]] = None
+
+    @cached_property
+    def _stop_request_lock(self) -> asyncio.Lock:
+        """Held by a stop request from its cleanup to its result, and while a setup starts."""
+        return asyncio.Lock()
 
     @abstractmethod
     async def initialize_agent(self, auth_token: Optional[str] = None) -> None:
@@ -106,7 +115,12 @@ class BaseServer(ABC):
 
         # Only AgentCore initialization from request - MDE is already initialized in _startup()
         if request and self.is_jsonrpc_request(request):
-            await self.extract_and_initialize(request)
+            # A stop that runs ends first: a setup that starts after its cleanup would go on.
+            async with self._stop_request_lock:
+                if request["method"] == JsonRpcMethods.STOP and self._stop_result is not None:
+                    logger.info("Agent already stopped. Skipping initialization.")
+                    return
+                await self.extract_and_initialize(request)
             return
 
         # If we reach here, it means AgentCore mode but no valid request context
@@ -250,13 +264,14 @@ class BaseServer(ABC):
                 case JsonRpcMethods.RESTORE:
                     result = None
                 case JsonRpcMethods.STOP:
-                    # Run cleanup before stopping agent to ensure final checkpoint
-                    if hasattr(self, "_cleanup"):
-                        await self._cleanup()
-                    if hasattr(self, "handle_stop"):
-                        result = await self.handle_stop(request.params or {})
-                    else:
-                        result = None
+                    async with self._stop_request_lock:
+                        # Run cleanup before stopping agent to ensure final checkpoint
+                        if hasattr(self, "_cleanup"):
+                            await self._cleanup()
+                        if hasattr(self, "handle_stop"):
+                            result = await self.handle_stop(request.params or {})
+                        else:
+                            result = None
                     self.stop_requested = True
                 case JsonRpcMethods.MESSAGE_SEND:
                     result = await self.handle_message_send(request.params or {}, request.id)

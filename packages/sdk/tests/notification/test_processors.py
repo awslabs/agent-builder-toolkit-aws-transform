@@ -166,7 +166,7 @@ class TestOrchAgentStopProcessor:
 
         result = await processor.process(stop_notification)
 
-        mock_get_subagents.assert_called_once_with("orch-agent-202")
+        mock_get_subagents.assert_called_with("orch-agent-202")
         assert mock_shutdown_subagent.call_count == 2
         mock_shutdown_orch.assert_called_once()
         assert result == {
