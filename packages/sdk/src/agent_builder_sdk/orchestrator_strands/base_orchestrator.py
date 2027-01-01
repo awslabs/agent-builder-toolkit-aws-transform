@@ -628,7 +628,7 @@ class AsyncBaseOrchestrator(
         # one event loop (no queue serialization), so a partner tool calling add_suggestions()
         # mid-stream must not clobber the shared holder that a concurrent message/send turn
         # would consume. Each streaming turn is its own asyncio task, so this per-turn scope is
-        # naturally isolated. The message/send path never opens a scope → behavior unchanged.
+        # naturally isolated.
         # The response-persist hook consumes this turn's suggestions on the final boundary.
         begin_suggestions_turn_scope()
         a2a_context = kwargs.get("a2a_context")

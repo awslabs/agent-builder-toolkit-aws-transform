@@ -107,3 +107,20 @@ def test_module_begin_turn_scope_binds_scope():
     begin_turn_scope()
     add_suggestions(["scoped"])
     assert get_and_consume_suggestions() == ["scoped"]
+
+
+async def test_work_that_outlives_its_turn_adds_to_the_shared_holder():
+    """The turn's reply has left, so chips that its background work adds wait for the next one."""
+    mgr = SuggestionsManager()
+    turn_over = asyncio.Event()
+
+    async def background():
+        await turn_over.wait()
+        mgr.add_suggestions(["View report"])
+
+    with mgr.turn_scope():
+        task = asyncio.create_task(background())
+    turn_over.set()
+    await task
+
+    assert mgr.get_and_consume_suggestions() == ["View report"]

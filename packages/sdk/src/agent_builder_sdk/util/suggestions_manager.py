@@ -11,29 +11,25 @@ logger = logging.getLogger(__name__)
 class _Holder:
     """Mutable suggestion state (pending list + one-time-consumed flag)."""
 
-    __slots__ = ("pending", "consumed")
+    __slots__ = ("pending", "consumed", "closed")
 
     def __init__(self) -> None:
         self.pending: Optional[list[str]] = None
         self.consumed: bool = False
+        self.closed: bool = False
 
 
 class SuggestionsManager:
     """Manages pending suggestions for the current message.
 
-    Storage is a plain shared holder by default — the behavior used by the message/send path
-    (served by the shared singleton agent), which the single worker queue serializes to one
-    turn at a time. A plain object attribute (unlike a ContextVar) is visible both from the
-    worker thread that runs the agent (via ``asyncio.to_thread``) and from the request task
-    that reads the result, so the suggestion set by a tool survives that boundary.
+    Each turn has its own holder, bound in a ContextVar: a streamed turn opens it with
+    ``begin_turn_scope()``, a queued turn runs in ``turn_scope()``. Add/get/clear then operate on
+    that holder, also from a tool on a worker thread (``asyncio.to_thread`` copies the context), so
+    turns that run at the same time cannot take or overwrite each other's suggestions.
 
-    For concurrent streaming (N per-user agents' turns run inline on one event loop, with no
-    queue serialization) a turn may call ``begin_turn_scope()`` to bind a per-turn holder in a
-    ContextVar. When a scope is active, add/get/clear operate on that turn-local holder instead
-    of the shared one, so concurrent turns can't clobber or double-consume each other's
-    suggestions (nor leak into a concurrent message/send turn). The message/send path never
-    opens a scope, so it keeps using the shared holder — behavior unchanged. A queued turn
-    submitted with ``persist=False`` runs in ``turn_scope()``: no message/send reply is its own.
+    Outside a turn they operate on one shared holder, which the next message/send reply without
+    suggestions of its own takes. That covers work that a queued turn left running, and an agent
+    that runs its turn on a thread without the caller's context.
     """
 
     def __init__(self) -> None:
@@ -42,24 +38,25 @@ class SuggestionsManager:
 
     def _holder(self) -> _Holder:
         scoped = self._scope.get()
-        return scoped if scoped is not None else self._shared
+        return scoped if scoped is not None and not scoped.closed else self._shared
 
     def begin_turn_scope(self) -> None:
         """Isolate suggestions to the current turn (concurrent streaming path).
 
         Sets a fresh per-turn holder in a ContextVar. Because each streaming turn runs in
-        its own asyncio task, this holder is visible only within that turn. The message/send
-        path never calls this, so it continues to use the shared holder.
+        its own asyncio task, this holder is visible only within that turn.
         """
         self._scope.set(_Holder())
 
     @contextmanager
     def turn_scope(self) -> Iterator[None]:
         """``begin_turn_scope`` for a task that runs other turns afterwards: ends with the block."""
-        token = self._scope.set(_Holder())
+        holder = _Holder()
+        token = self._scope.set(holder)
         try:
             yield
         finally:
+            holder.closed = True
             self._scope.reset(token)
 
     def add_suggestions(self, suggestions: list[str]) -> None:
@@ -92,8 +89,7 @@ _suggestions_manager = SuggestionsManager()
 
 
 def begin_turn_scope() -> None:
-    """Open a per-turn suggestion scope (concurrent streaming). The message/send path never
-    calls it, so its shared-holder behavior is unchanged."""
+    """Open a per-turn suggestion scope (concurrent streaming)."""
     _suggestions_manager.begin_turn_scope()
 
 
@@ -105,7 +101,7 @@ def turn_scope() -> Iterator[None]:
 
 
 def add_suggestions(suggestions: list[str]) -> None:
-    """Add suggestions for the next message."""
+    """Add suggestions to the reply of the current turn."""
     _suggestions_manager.add_suggestions(suggestions)
 
 
