@@ -10,7 +10,7 @@ verbatim by the simulated builder. Placeholders in `{braces}` are filled by the 
 {
   "id": "a2ui-tables-and-forms",
   "title": "An agent shows a form with an editable table in AWS Transform chat",
-  "pr": 999999,
+  "pr": 160,
   "agent": "a2ui-form-",
   "chat_label": "Sizing Form Demo",
   "workspace": "toolkit-pr-e2e",
