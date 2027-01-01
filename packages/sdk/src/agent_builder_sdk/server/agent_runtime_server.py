@@ -46,6 +46,8 @@ from agent_builder_sdk._auth_token_refresher import (
     setup_initial_auth_token,
 )
 from agent_builder_sdk.agentic_framework.agent_lifecycle import (
+    _live_subagents,
+    _run_in_stop_thread,
     get_agent_status,
     get_subagent_instances,
     set_agent_running,
@@ -116,6 +118,9 @@ logger = logging.getLogger(__name__)
 
 # Seconds the greeting turn may take. A reply that arrives later is not sent.
 _GREETING_TIMEOUT_SECONDS = 60
+
+# Seconds that _cleanup waits for a cancelled task to end.
+_CANCEL_TIMEOUT_SECONDS = 10.0
 
 
 class AgentRuntimeServer(BaseServer):
@@ -292,7 +297,6 @@ class AgentRuntimeServer(BaseServer):
         self.context: Optional[AgentRuntimeContext] = None
         self.message_processor_task: Optional[asyncio.Task] = None
         self._stop_lock = asyncio.Lock()
-        self._stop_result: Optional[dict] = None
 
         # Set timeouts
         # MessageHandler validates the timeout, so it is not validated (and warned about) twice.
@@ -365,6 +369,10 @@ class AgentRuntimeServer(BaseServer):
         # can bring back no checkpoint and can arrive after another request started the agent.
         if request and request.get("method") == JsonRpcMethods.RESTORE:
             self._restore_requested = True
+        # The next stop after a restore or an invoke must not get the result of an earlier stop.
+        if request and request.get("method") in (JsonRpcMethods.INVOKE, JsonRpcMethods.RESTORE):
+            async with self._stop_request_lock:
+                self._stop_result = None
         await super().ensure_initialized(request)
 
     async def initialize_agent(self, auth_token: Optional[str] = None) -> None:
@@ -488,8 +496,7 @@ class AgentRuntimeServer(BaseServer):
             return get_agent_status(context.workspace_id, context.job_id, context.agent_instance_id)
 
         try:
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, _get_status)
+            return await _run_in_stop_thread(_get_status)
         except ClientError as e:
             error_code = e.response.get("Error", {}).get("Code", "")
             if error_code in _NON_RETRYABLE_ERROR_CODES:
@@ -1025,6 +1032,20 @@ class AgentRuntimeServer(BaseServer):
         logger.info("Agent is ready")
         return self.agent
 
+    @staticmethod
+    async def _cancel_task(name: str, task: Optional[asyncio.Task]) -> None:
+        """Cancel a task that runs code of the agent, such as a tool, and wait until it ends.
+
+        Not longer than the time limit: that code can hang after the cancellation, and the stop
+        requests that follow wait for this cleanup.
+        """
+        if task and not task.done():
+            logger.info(f"Stopping {name}...")
+            task.cancel()
+            _, pending = await asyncio.wait({task}, timeout=_CANCEL_TIMEOUT_SECONDS)
+            if pending:
+                logger.warning(f"The {name} still runs {_CANCEL_TIMEOUT_SECONDS}s after its cancel")
+
     async def _cleanup(self) -> None:
         """Cleanup all components during shutdown.
 
@@ -1042,22 +1063,10 @@ class AgentRuntimeServer(BaseServer):
 
         try:
             # 1. Cancel message processor task
-            if self.message_processor_task and not self.message_processor_task.done():
-                logger.info("Stopping message processor...")
-                self.message_processor_task.cancel()
-                try:
-                    await self.message_processor_task
-                except asyncio.CancelledError:
-                    logger.info("Message processor stopped")
+            await self._cancel_task("message processor", self.message_processor_task)
 
             # 2. Cancel background initialization task if still running
-            if self._initialization_task and not self._initialization_task.done():
-                logger.info("Stopping background initialization...")
-                self._initialization_task.cancel()
-                try:
-                    await self._initialization_task
-                except asyncio.CancelledError:
-                    logger.info("Background initialization stopped")
+            await self._cancel_task("background initialization", self._initialization_task)
 
             if self._greeting_task and not self._greeting_task.done():
                 self._greeting_task.cancel()
@@ -1105,7 +1114,7 @@ class AgentRuntimeServer(BaseServer):
         Handle stop agent request for orchestrator agents.
 
         Runs the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.
-        Attempts to stop all subagents first, then stops the orchestrator agent.
+        Attempts to stop all subagents that have not ended first, then stops the orchestrator agent.
         The orchestrator shutdown proceeds regardless of subagent shutdown failures.
         Each shutdown operation is retried with exponential backoff (see shutdown_with_retry).
 
@@ -1146,56 +1155,66 @@ class AgentRuntimeServer(BaseServer):
             except Exception:
                 logger.exception("Agent stop callback failed")
 
-            @retry(
-                stop=stop_after_attempt(3),
-                wait=wait_exponential(multiplier=1, min=1, max=10),
-                retry=retry_if_result(lambda x: not x),
-                before_sleep=before_sleep_log(logger, logging.WARNING),
-                retry_error_callback=lambda _: False,
+            result, orchestrator_stopped = await _run_in_stop_thread(
+                self._stop_agents, agent_instance_id
             )
-            def shutdown_with_retry(agent_type: str, subagent_id: Optional[str]) -> bool:
-                """Shutdown agent with retry logic."""
-                if agent_type == "subagent":
-                    if not subagent_id:
-                        logger.error("Subagent ID is required for subagent shutdown")
-                        return False
-                    return shutdown_subagent_instance(subagent_id)
-                else:
-                    return shutdown_base_orchestrator_agent_instance()
-
-            subagents = get_subagent_instances(agent_instance_id)
-            stopped_count = 0
-            failed_subagents = []
-
-            for subagent in subagents:
-                subagent_id = subagent["agentInstanceId"]
-                logger.info(f"Attemping subagent {subagent_id} shutdown...")
-                if shutdown_with_retry("subagent", subagent_id):
-                    stopped_count += 1
-                else:
-                    failed_subagents.append(subagent_id)
-                    logger.error(f"Failed to stop subagent {subagent_id} after retries")
-
-            logger.info("Attempting orchestrator agent shutdown...")
-            orchestrator_stopped = shutdown_with_retry("orchestrator", agent_instance_id)
-
-            if not orchestrator_stopped:
-                logger.error("Failed to stop orchestrator after retries")
-
-            message = f"{'Stopped' if orchestrator_stopped else 'Failed to stop'} the orchestration agent. Stopped {stopped_count} subagent(s)"
-            if failed_subagents:
-                message += f", {len(failed_subagents)} subagent(s) failed to stop"
-
-            result = {
-                "message": message,
-                "agentInstanceId": agent_instance_id,
-                "failedSubagents": failed_subagents,
-            }
-
             if orchestrator_stopped:
                 self._stop_result = result
 
             return result
+
+    @staticmethod
+    def _stop_agents(agent_instance_id: str) -> tuple[Dict[str, Any], bool]:
+        """Stop the subagents that have not ended, then the orchestrator.
+
+        Returns the result for handle_stop and whether the orchestrator stopped.
+        """
+
+        @retry(
+            stop=stop_after_attempt(3),
+            wait=wait_exponential(multiplier=1, min=1, max=10),
+            retry=retry_if_result(lambda x: not x),
+            before_sleep=before_sleep_log(logger, logging.WARNING),
+            retry_error_callback=lambda _: False,
+        )
+        def shutdown_with_retry(agent_type: str, subagent_id: Optional[str]) -> bool:
+            """Shutdown agent with retry logic."""
+            if agent_type == "subagent":
+                if not subagent_id:
+                    logger.error("Subagent ID is required for subagent shutdown")
+                    return False
+                return shutdown_subagent_instance(subagent_id)
+            else:
+                return shutdown_base_orchestrator_agent_instance()
+
+        stopped_count = 0
+        failed_subagents = []
+
+        for subagent_id in _live_subagents(get_subagent_instances, agent_instance_id):
+            logger.info(f"Attemping subagent {subagent_id} shutdown...")
+            if shutdown_with_retry("subagent", subagent_id):
+                stopped_count += 1
+            else:
+                failed_subagents.append(subagent_id)
+                logger.error(f"Failed to stop subagent {subagent_id} after retries")
+
+        logger.info("Attempting orchestrator agent shutdown...")
+        orchestrator_stopped = shutdown_with_retry("orchestrator", agent_instance_id)
+
+        if not orchestrator_stopped:
+            logger.error("Failed to stop orchestrator after retries")
+
+        message = f"{'Stopped' if orchestrator_stopped else 'Failed to stop'} the orchestration agent. Stopped {stopped_count} subagent(s)"
+        if failed_subagents:
+            message += f", {len(failed_subagents)} subagent(s) failed to stop"
+
+        result = {
+            "message": message,
+            "agentInstanceId": agent_instance_id,
+            "failedSubagents": failed_subagents,
+        }
+
+        return result, orchestrator_stopped
 
     def start(self) -> None:
         """Start the Agent Runtime Server."""

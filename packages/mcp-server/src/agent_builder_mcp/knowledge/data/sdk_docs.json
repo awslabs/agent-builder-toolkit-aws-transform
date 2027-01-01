@@ -276,7 +276,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/agentic_framework/agent_lifecycle.py",
     "module": "agent_builder_sdk.agentic_framework.agent_lifecycle",
-    "docstring": "List agent instances, optionally filtered by requester agent instance ID.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    dict: Response containing agentInstanceSummaries and other metadata.\n\nRaises:\n    Exception: If there's an error listing agent instances.",
+    "docstring": "List all agent instances, optionally filtered by requester agent instance ID.\n\nArgs:\n    requester_agent_instance_id: Optional ID to filter agents by requester. The requester is the agent instance that invoked the underlying agent.\n\nReturns:\n    dict: The last response, with the agentInstanceSummaries of all pages. It has a\n        nextToken only when a page token repeats or a later page fails: the list then ends\n        there, with a warning in the log.\n\nRaises:\n    Exception: If there's an error listing the first page.",
     "signature": "list_agent_instances(requester_agent_instance_id: Optional[str] = None) -> dict"
   },
   {
@@ -3983,7 +3983,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/server/agent_runtime_server.py",
     "module": "agent_builder_sdk.server.agent_runtime_server",
-    "docstring": "Handle stop agent request for orchestrator agents.\n\nRuns the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.\nAttempts to stop all subagents first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
+    "docstring": "Handle stop agent request for orchestrator agents.\n\nRuns the ``on_stop`` callback of the registered OrchAgentStopProcessor if it has not run.\nAttempts to stop all subagents that have not ended first, then stops the orchestrator agent.\nThe orchestrator shutdown proceeds regardless of subagent shutdown failures.\nEach shutdown operation is retried with exponential backoff (see shutdown_with_retry).\n\nArgs:\n    params: Request parameters containing agentInstanceId\n\nReturns:\n    Dict containing:\n        - message: Summary of shutdown results\n        - agentInstanceId: The orchestrator agent instance ID\n        - failedSubagents: List of subagent IDs that failed to stop\n\nRaises:\n    ValueError: If agentInstanceId is missing from params",
     "signature": "async handle_stop(params: Dict[str, Any]) -> Dict[str, Any]"
   },
   {

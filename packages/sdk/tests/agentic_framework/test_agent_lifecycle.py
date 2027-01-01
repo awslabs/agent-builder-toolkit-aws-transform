@@ -249,6 +249,63 @@ class TestAgentInstanceManager:
         call_args = agent_instance_manager.client.list_agent_instances.call_args[1]
         assert call_args["agentFilter"] == {"requesterAgentInstanceId": "requester-123"}
 
+    def test_list_agent_instances_reads_all_pages(self, agent_instance_manager):
+        """Each page is requested with the same filter, and the summaries come back in one list."""
+        pages = {
+            None: {"agentInstanceSummaries": [{"agentInstanceId": "agent-1"}], "nextToken": "a"},
+            "a": {"agentInstanceSummaries": [], "nextToken": "b"},
+            "b": {"agentInstanceSummaries": [{"agentInstanceId": "agent-2"}]},
+        }
+        requests = []
+
+        def list_page(**request):
+            requests.append(request)
+            return pages[request.get("nextToken")]
+
+        agent_instance_manager.client.list_agent_instances.side_effect = list_page
+
+        result = agent_instance_manager.list_agent_instances("requester-123")
+
+        assert result == {
+            "agentInstanceSummaries": [
+                {"agentInstanceId": "agent-1"},
+                {"agentInstanceId": "agent-2"},
+            ]
+        }
+        assert [request.get("nextToken") for request in requests] == [None, "a", "b"]
+        assert all(
+            request["agentFilter"] == {"requesterAgentInstanceId": "requester-123"}
+            for request in requests
+        )
+
+    def test_list_agent_instances_ends_when_a_token_repeats(self, agent_instance_manager, caplog):
+        """Tokens that go in a circle must not keep a stop from the agents listed so far."""
+        tokens = iter(["a", "b", "a"])
+
+        def list_page(**request):
+            token = next(tokens)
+            return {"agentInstanceSummaries": [{"agentInstanceId": token}], "nextToken": token}
+
+        agent_instance_manager.client.list_agent_instances.side_effect = list_page
+
+        result = agent_instance_manager.list_agent_instances()
+
+        assert [s["agentInstanceId"] for s in result["agentInstanceSummaries"]] == ["a", "b", "a"]
+        assert "repeated page token" in caplog.text
+
+    def test_list_agent_instances_keeps_the_pages_before_a_failed_one(
+        self, agent_instance_manager, caplog
+    ):
+        """A stop must still reach the agents of the first page."""
+        first = {"agentInstanceSummaries": [{"agentInstanceId": "agent-1"}], "nextToken": "a"}
+        agent_instance_manager.client.list_agent_instances.side_effect = [
+            first,
+            ClientError({"Error": {"Code": "ThrottlingException"}}, "ListAgentInstances"),
+        ]
+
+        assert agent_instance_manager.list_agent_instances() == first
+        assert "ThrottlingException" in caplog.text
+
     def test_stop_agent_success(self, agent_instance_manager):
         """Test successful stop_agent operation."""
         expected_response = {"agentInstanceId": "test-agent", "status": "STOPPING"}
@@ -784,12 +841,12 @@ class TestWaitForAgentNonInvoking:
 
     @mock.patch("agent_builder_sdk.agentic_framework.agent_lifecycle.get_agent_status")
     @mock.patch("asyncio.sleep")
-    @mock.patch("time.monotonic")
-    async def test_timeout_while_invoking(self, mock_monotonic, mock_sleep, mock_get_status):
+    @mock.patch("agent_builder_sdk.agentic_framework.agent_lifecycle.time")
+    async def test_timeout_while_invoking(self, mock_time, mock_sleep, mock_get_status):
         """Test timeout when agent remains in INVOKING state."""
         mock_get_status.return_value = "INVOKING"
         # Mock time.monotonic to simulate timeout after 2 seconds
-        mock_monotonic.side_effect = [0, 0.5, 1.0, 1.5, 2.5]  # Exceeds 2 second timeout
+        mock_time.monotonic.side_effect = [0, 0.5, 1.0, 1.5, 2.5]  # Exceeds 2 second timeout
 
         result = await wait_for_agent_non_invoking("workspace", "job", "agent", timeout=2)
 

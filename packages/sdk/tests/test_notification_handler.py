@@ -123,7 +123,7 @@ async def test_handle_agent_status_notification_stopped(handler):
 
         result = await handler.handle_notification(request)
 
-        mock_get_subagents.assert_called_once_with("agent-123")
+        mock_get_subagents.assert_called_with("agent-123")
         assert mock_shutdown_subagent.call_count == 2
         mock_shutdown_subagent.assert_any_call("sub-1")
         mock_shutdown_subagent.assert_any_call("sub-2")
@@ -177,7 +177,7 @@ async def test_handle_orch_agent_stop_event(handler):
 
         result = await handler.handle_notification(request)
 
-        mock_get_subagents.assert_called_once_with("orch-789")
+        mock_get_subagents.assert_called_with("orch-789")
         mock_shutdown_subagent.assert_called_once_with("sub-1")
         mock_shutdown_orch.assert_called_once()
         assert result == {

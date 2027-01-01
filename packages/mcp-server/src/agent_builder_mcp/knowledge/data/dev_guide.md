@@ -4578,6 +4578,14 @@ Agent Builder Base Agent SDK readme https://github.com/awslabs/agent-builder-too
 | message/send | A2A messaging | metadata.ATX_A2A.AgentInitializationContext |
 | tasks/get | Task retrieval | metadata.ATX_A2A.AgentInitializationContext (metadata.agentInitializationContext is still accepted) |
 
+Stop requests: `AgentRuntimeServer` handles `atx_agent/stop` requests one at a time. It skips subagents that have already ended, then stops the orchestrator. A repeated request gets the result of the first one. If the orchestrator could not be stopped, the next request tries again.
+
+Snapshot start: on AgentCore Runtime platform version V2, the default for new runtimes, every session starts from the same memory snapshot, which holds the state of random number generators ([Optimize your agent for AgentCore Runtime V2](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-v2-optimize.html)). The SDK servers seed Python's `random` again on the first request of a session, so sessions do not repeat its values.
+
+- If you need a fixed seed, set it in your agent factory. The first request replaces a seed that is set before it.
+- Seed other generators, such as NumPy's, in your agent factory.
+- For trace IDs, install version 0.24.0 or later of the AWS Distro for OpenTelemetry (ADOT): on AgentCore it reads them from the operating system. With an earlier version, the first request of each session can repeat a trace ID, because its span starts before the SDK gets the request.
+
 | Endpoint | Method | Purpose | Usage |
 | --- | --- | --- | --- |
 | /ping | GET | Health check | Service monitoring |

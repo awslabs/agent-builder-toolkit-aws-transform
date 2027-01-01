@@ -1203,7 +1203,9 @@ class TestAgentRuntimeServer:
         mock_task.done.return_value = False
         agent_runtime_server.message_processor_task = mock_task
 
-        with mock.patch.object(agent_runtime_server.queue, "stop"):
+        with mock.patch.object(agent_runtime_server.queue, "stop"), mock.patch(
+            "agent_builder_sdk.server.agent_runtime_server._CANCEL_TIMEOUT_SECONDS", 0.01
+        ):
             await agent_runtime_server._cleanup()
             mock_task.cancel.assert_called_once()
 
@@ -1521,7 +1523,7 @@ class TestAgentRuntimeServer:
                     assert first_result == second_result
                     assert second_result["failedSubagents"] == ["sub2"]
                     assert "1 subagent(s) failed to stop" in second_result["message"]
-                    assert mock_get_subagents.call_count == 1
+                    assert mock_get_subagents.call_count == 2  # one stop: it lists again at its end
 
     @pytest.mark.asyncio
     async def test_handle_stop_idempotent_does_not_cache_on_orchestrator_failure(
@@ -1571,7 +1573,7 @@ class TestAgentRuntimeServer:
 
                     assert first_result == second_result
                     assert second_result["failedSubagents"] == ["sub1"]
-                    assert mock_get_subagents.call_count == 1
+                    assert mock_get_subagents.call_count == 2  # one stop: it lists again at its end
 
     @pytest.mark.asyncio
     async def test_handle_stop_concurrent_requests_only_execute_once(self, agent_runtime_server):
@@ -1596,7 +1598,7 @@ class TestAgentRuntimeServer:
                     )
 
                     assert first_result == second_result
-                    assert mock_get_subagents.call_count == 1
+                    assert mock_get_subagents.call_count == 2  # one stop: it lists again at its end
 
     @pytest.mark.parametrize("both_paths", [False, True], ids=["rpc_only", "rpc_and_event"])
     async def test_jsonrpc_stop_runs_on_stop_once(self, mock_agent_factory, tmp_path, both_paths):
