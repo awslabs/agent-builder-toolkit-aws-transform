@@ -176,7 +176,7 @@ def _create_default_orchestrator(
 
     # Build the skills plugin from whichever sources are turned on. The packaged platform skills
     # (HITL protocol, job plan, artifact I/O, ...) teach an agent the platform; a team's
-    # own skills_dir layers on top. Both are opt-in, so with neither flag set no plugin is built
+    # own skills_dir layers on top. All are opt-in, so with no flag set no plugin is built
     # and behavior is unchanged. The order is load-bearing: AgentSkills keeps the later source
     # when two skills share a name, so the team's skill replaces the packaged one.
     skills_sources: list[Any] = []

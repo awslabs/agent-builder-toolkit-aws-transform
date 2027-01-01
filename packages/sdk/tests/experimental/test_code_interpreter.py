@@ -214,6 +214,19 @@ def test_credentials_in_the_output_are_redacted(tools):
     assert text(result) == "AWS_KEY=<redacted>\n"
 
 
+def test_a_secret_of_the_environment_is_redacted_without_its_name(tools, monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "bare-value-123")
+    assert text(tools["code_interpreter"](code="print('got bare-value-123')")) == "got <redacted>\n"
+
+
+@pytest.mark.parametrize("before, after", [(9_980, 50_000), (50_000, 9_990)])
+def test_a_credential_at_the_cut_is_redacted_whole(tools, before, after):
+    line = '\\nPASSWORD="first-half second-half"\\n'
+    output = text(tools["code_interpreter"](code=f"print('x' * {before} + '{line}' + 'x' * {after})"))
+    assert "characters left out" in output
+    assert "first" not in output and "half" not in output
+
+
 def test_an_image_is_named(tools, service):
     answer = {"content": [{"type": "image", "data": b"PNG", "mimeType": "image/png"}]}
     service.executeCode = lambda folder, **_: answer

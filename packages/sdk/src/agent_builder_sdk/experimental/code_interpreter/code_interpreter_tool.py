@@ -34,7 +34,7 @@ from urllib3.exceptions import HTTPError
 
 from agent_builder_sdk.experimental.work_dir import DEFAULT_WORK_DIR, path_in
 from agent_builder_sdk.util.decorators import experimental
-from agent_builder_sdk.util.redact import scrub
+from agent_builder_sdk.util.redact import env_secrets, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +77,15 @@ def _not_found(error: ClientError) -> bool:
 
 
 def _clip(text: str) -> str:
-    """Cut the middle out of long text, redact credentials, and replace characters that cannot be
+    """Redact credentials, cut the middle out of long text, and replace characters that cannot be
     stored as UTF-8."""
-    if len(text) > _MAX_OUTPUT_CHARS:
-        half = _MAX_OUTPUT_CHARS // 2
-        text = f"{text[:half]}\n[{len(text) - 2 * half} characters left out]\n{text[-half:]}"
-    return scrub(text.encode("utf-8", "replace").decode("utf-8"))
+    text, secrets = text.encode("utf-8", "replace").decode("utf-8"), env_secrets()
+    if len(text) <= _MAX_OUTPUT_CHARS:
+        return scrub(text, secrets)
+    half = _MAX_OUTPUT_CHARS // 2
+    # Twice the part that stays, so that a credential at the cut is redacted whole.
+    start, end = scrub(text[: 2 * half], secrets), scrub(text[-2 * half :], secrets)
+    return f"{start[:half]}\n[{len(text) - 2 * half} characters left out]\n{end[-half:]}"
 
 
 def _block_text(block: Dict[str, Any]) -> str:

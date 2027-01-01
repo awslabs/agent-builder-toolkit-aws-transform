@@ -17,7 +17,8 @@ of the two `stage_file_*` tools name it.
 
 ## From input to deliverable
 
-All agents of the job share the work folder, so use a folder of your own for each task, here `sales-q3`.
+Other agents in this container share the work folder, so use a folder of your own for each task, here
+`sales-q3`. An agent in another container does not see it: send it an artifact.
 
 1. Save the input in that folder. For an artifact, pass its full path as `output_dir` of
    `download_artifact`.

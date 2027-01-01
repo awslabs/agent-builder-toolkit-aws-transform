@@ -9,7 +9,9 @@ Usage:
     agent = Agent(tools=create_code_interpreter_tools())
 
 Or via the agent factory, which also loads the ``sandbox-compute`` skill:
-    agent = create_default_async_orchestrator_with_subagent(enable_code_interpreter=True)
+    agent = create_default_async_orchestrator_with_subagent(
+        system_prompt="...", enable_code_interpreter=True
+    )
 
 Pass ``stop_sandbox_sessions`` to the server's job-end and agent-stop processors.
 """

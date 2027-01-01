@@ -3052,7 +3052,7 @@ Your agent automatically has access to AWS Transform tools via MCP integration (
 
 #### Code Interpreter Tools (Experimental)
 
-A flag of the async agent factory lets the model run Python in an Amazon Bedrock AgentCore Code Interpreter sandbox. It is off by default and experimental: the API may change.
+`enable_code_interpreter` of `create_default_async_orchestrator_with_subagent` lets the model run Python in an Amazon Bedrock AgentCore Code Interpreter sandbox. The other factories do not have this flag. It is off by default and experimental: the API may change.
 
 ```python
 from agent_builder_sdk.agent_factory import create_default_async_orchestrator_with_subagent
@@ -3069,9 +3069,9 @@ agent = create_default_async_orchestrator_with_subagent(
 | `run_code_async`, `check_code_status` | Run Python in the background, ask for its output later |
 | `stage_file_to_sandbox`, `stage_file_from_sandbox` | Copy a file into or out of the sandbox |
 
-The flag also loads the `sandbox-compute` skill, which tells the model how to use them. The output is redacted like that of `python_repl`.
+The flag also loads the `sandbox-compute` skill, which tells the model how to use them. Credentials in the output are redacted, best effort.
 
-The tools copy files from and to one folder of the container, `/tmp/agent_files`. Save the files that the model works on there, for example with `output_dir="/tmp/agent_files"` in `download_artifact`. Each file in it can reach the model and the sandbox, so never put credentials or the agent's `storage_dir` in it. All agents in the container share the folder, also the agents of different users of a job. To use another folder, or to give the tools to a subagent, pass `create_code_interpreter_tools(work_dir)` in `custom_tools` instead of the flag. The skill is in the folder `agent_builder_sdk.experimental.code_interpreter.SKILLS_DIR`.
+The tools copy files from and to one folder of the container, `/tmp/agent_files`. Save the files that the model works on there, for example with `output_dir="/tmp/agent_files"` in `download_artifact`. Each file in it can reach the model and the sandbox, so never put credentials or the agent's `storage_dir` in it. All agents in the container share the folder, also the agents of different users of a job. To use another folder, or to give the tools to a subagent, pass `create_code_interpreter_tools(work_dir)` in `custom_tools` instead of the flag. It is in `agent_builder_sdk.experimental.code_interpreter`, and so is `SKILLS_DIR`, the folder of the skill.
 
 - Network: the default interpreter, `aws.codeinterpreter.v1`, uses the Sandbox network mode. It is the most restrictive mode: no internet access, and the code gets no AWS credentials. The mode can still reach Amazon S3, so do not treat the sandbox as a place that data cannot leave. Your own interpreter can use the Public or VPC mode and an execution role. Choose them only when the code needs them.
 - Each agent has its own session. It starts at the first call and ends after a fixed time, also while code runs. Its files and variables are then gone, and the next tool call tells the model so. An agent that is built again, for example after it was idle with `streaming_config`, starts with a new session.
