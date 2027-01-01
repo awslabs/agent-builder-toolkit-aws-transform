@@ -18,12 +18,11 @@ filled by the runner (see `e2e/README.md`).
   "job": "Offload-Demo",
   "chat": {
     "inventory": {
-      "has": ["[Offloaded: 1 blocks, ~", "[Stored references:]", "327413 chars"],
+      "has": ["327413"],
       "lacks": ["tooluse_"]
     },
     "read-lines": {
-      "has": ["[Lines 1-6 of 18004]"],
-      "lacks": ["[Lines 1-1 of 1]"]
+      "has": ["app-01501"]
     }
   },
   "logs": {
@@ -83,13 +82,13 @@ Fixed choices:
   runs AgentRuntimeServer with that factory and delayed_timeout=3600.
 - BedrockModel "us.anthropic.claude-sonnet-5" with max_tokens=16000 and a boto client config
   with read_timeout=900.
-- The system prompt says: when I ask for the inventory, call list_inventory once, then reply with
-  only the first line and the last two lines of the tool result exactly as you received it, each
-  cut to its first 120 characters, in one code block, with nothing added; when I ask to read lines
-  of the stored inventory, call the tool that reads offloaded content once, with the reference
-  from that earlier result and the line range I give, then reply with only what that tool
-  returned, in one code block, with nothing added, removed or changed. Never call list_inventory
-  again for that, and never write output a tool did not return.
+- The system prompt says: when I ask for the inventory, call list_inventory once. If the result
+  was offloaded, reply with the stored reference and its size in characters, as the result states
+  them, in plain digits; do not read the stored content. If it was not offloaded, reply with the
+  first 120 characters of the result. When I ask to read lines of the stored inventory, call the
+  tool that reads offloaded content once, with the reference from that earlier result and the line
+  range I give, then reply with the lines it returned. Never call list_inventory again for that,
+  and never write output a tool did not return.
 - Dockerfile: the Power's dockerfile-orchestrator steering, except that it installs the toolkit
   packages from the commit under test instead of PyPI, with exactly this command (archive URLs,
   so the image needs no git):
@@ -182,20 +181,19 @@ request is not the answer: wait for the next one.
 Show me the application inventory.
 ```
 
-Expected (`chat` check): the reply holds the offloader's notice in place of the JSON: a first line
-that counts 1 offloaded block and its tokens, and the stored-references list, whose reference is a
-generated id followed by `_0` and `(text, 327413 chars)`, the size of the result stored one value
-per line.
+Expected (`chat` check): the reply names the stored reference, a generated id followed by `_0`, and
+its size, 327413 characters: the size of the result stored one value per line. Only the offloader's
+notice holds that number.
 An agent without the offloader shows the start of the JSON itself; one built on the plain Strands
-offloader names a reference that holds the tool-use id (`tooluse_..._0 (text, 225405 chars)`).
+offloader names a reference that holds the tool-use id (`tooluse_..._0`) and 225405 characters.
 
 ```web read-lines
-Read lines 1 to 6 of the stored inventory.
+Read lines 9003 to 9008 of the stored inventory.
 ```
 
-Expected (`chat` check): the reply holds the retrieval tool's header for lines 1 to 6 of 18004
-lines, then those lines, numbered. 18004 lines means that the one-line JSON was stored one value
-per line, which only the PR does; stored as returned, the file has 1 line.
+Expected (`chat` check): the reply holds the record `app-01501`, which starts on line 9003. The
+preview does not show it. It is on these lines only when the one-line JSON was stored one value per
+line, which only the PR does; stored as returned, the file has 1 line.
 
 Expected (`logs` check): the agent's own log has no warning that an offload failed.
 
