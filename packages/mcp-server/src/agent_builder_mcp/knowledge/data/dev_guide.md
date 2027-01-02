@@ -99,6 +99,8 @@
         - [When to Use Each Strategy](#when-to-use-each-strategy)
         - [Components](#components)
         - [Usage](#usage)
+        - [Files That a Restore Keeps Aside](#files-that-a-restore-keeps-aside)
+        - [Keeping More Than One Checkpoint](#keeping-more-than-one-checkpoint)
       - [Storing a Reduced Conversation History](#storing-a-reduced-conversation-history)
     - [Configuration](#configuration)
       - [Required Environment Variables](#required-environment-variables)
@@ -2939,6 +2941,43 @@ server = AgentRuntimeServer(
         storage_dir="/tmp/my_agent"
 )
 ```
+
+##### Files That a Restore Keeps Aside
+
+At each start the agent restores its checkpoint into `storage_dir`. The checkpoint also wins over files that are newer, for example when `storage_dir` is on a mounted volume and the container was killed before its next checkpoint. The replaced files whose content is not in the checkpoint are not deleted. They go to a folder beside the restored files:
+
+```
+<storage_dir>/.checkpoint-kept-<UTC time>-<id>/
+```
+
+The log has one WARNING for each such folder: `The restore replaced 4 file(s) with content that the checkpoint does not hold. They are kept in ...`. A start after a normal stop keeps nothing, because the agent takes a final checkpoint when it stops.
+
+- **The SDK never removes these folders.** Each restore that replaces such files adds one, so on a volume they can fill the disk.
+- They are not part of a checkpoint, and a restore never puts them back.
+- If a restore can only replace single files (see the next section), the folder is in the directory of the replaced file, so one restore can make more than one.
+- An agent that changes files which its container image ships in `storage_dir` gets such a folder at each start of a new container. Keep these files outside `storage_dir` to prevent it.
+
+To use the files again:
+
+1. Start the agent, so that the restore is done. Files that you copy before the start are replaced again.
+2. While no turn runs, copy the files that you need from the folder to the same path in `storage_dir`. Leave out `queue`. Send no message: the agent holds its chat history in memory and the next turn overwrites a copied `conversations.json`.
+3. Stop the agent with SIGTERM. Its final checkpoint takes the copied files. Then start it again.
+
+To delete all folders: `find -H <storage_dir> -type d -name '.checkpoint-kept-*' -prune -exec rm -rf {} +`
+
+##### Keeping More Than One Checkpoint
+
+By default the agent keeps one checkpoint and overwrites it. Set the runtime environment variable `ATX_MAX_CHECKPOINTS` to keep more than one.
+
+| `ATX_MAX_CHECKPOINTS` | Behavior |
+|---|---|
+| Unset, not an integer, or 1 or less | Single mode. One checkpoint artifact, overwritten at each checkpoint. |
+| 2 to 100 | Multi mode. Each checkpoint is uploaded as a new artifact. `CheckpointRepository.list_restorable_checkpoints()` returns the newest N, newest first, and the agent restores the newest one at startup. |
+| Above 100 | Used as 100, the maximum. |
+
+- Multi mode deletes nothing. Checkpoints older than the newest N are no longer listed, but every artifact stays in the job until it expires, so storage grows with each checkpoint.
+- A restore replaces the contents of `storage_dir` with the checkpoint. Files that are not in the checkpoint move to a `.checkpoint-kept-*` folder. If `storage_dir` is read-only, or an entry in it cannot be moved (for example a mounted subdirectory), only the changed files are replaced and those files stay. If a changed file cannot be replaced there (it is mounted, or its directory is read-only), the restore fails and all live files stay.
+- `CheckpointManager.restore_checkpoint(artifact_id)` rolls `storage_dir` back to one of the listed checkpoints. It replaces the files only. It does not rebuild a running agent, its request queue or its response store.
 
 #### Storing a Reduced Conversation History
 
