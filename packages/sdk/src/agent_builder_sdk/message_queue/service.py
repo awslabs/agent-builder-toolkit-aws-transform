@@ -105,11 +105,10 @@ class QueueService:
                 queue's storage (files, with the default queue). It takes effect with an
                 orchestrator whose history is written by ConversationHookProvider. A custom sync
                 agent that runs the turn on its own thread must copy the caller's context to it.
-                Suggestions that the turn adds are in the metadata of its response, not on the
-                next message/send reply.
 
         Returns:
-            Request ID of the submitted request
+            Request ID of the submitted request. Suggestions that the turn adds are in the
+            metadata of its response.
         """
         request = QueueRequest(
             message=message,

@@ -914,6 +914,8 @@ export MESSAGE=<Some natural language utterances to test your agent>
 echo '{"jsonrpc":"2.0","method":"message/send","params":{"message":{"role":"user","parts":[{"kind":"text","text":"'$MESSAGE'"}],"messageId":"'$(uuidgen)'","kind":"message","metadata":{"ATX_A2A.AgentInitializationContext":{"jobMetadata":{"workspaceId":"'$WORKSPACE_ID'","jobId":"'$JOB_ID'"},"agentInstanceId":"'$AGENT_INSTANCE_ID'","authorizationToken":"'$AUTHORIZATION_TOKEN'"}},"extensions":["ATX_A2A.AgentInitializationContext"]}}}' | base64
 ```
 
+Use a new `messageId` for each new message. `AgentRuntimeServer` treats a message with the same sender, `messageId` and content as the same message delivered again: it runs no second turn and returns the answer of the first delivery. When the turn failed with an error, a later delivery runs a new one. When the model did not answer and the user got the note with the **Continue** chip, a later delivery gets that note again: send `Continue` as a new message. It logs one INFO line, `Message <messageId> was delivered again`, for each such delivery.
+
 Now you may invoke your agent with,
 
 ```bash
@@ -2104,7 +2106,7 @@ Both use the same BaseOrchestrator and agent factory pattern, so you can switch 
 
 Send an A2UI surface. Form submissions come back to your agent as a chat message with the `/form/*` values.
 
-- **LLM orchestrators**: create the orchestrator with `enable_platform_skills=True`. That loads the `a2ui-rendering` and `a2ui-ux-patterns` skills and adds two tools: `render_a2ui_surface`, which validates a nested component tree against the catalog and returns the block to put in the reply, and `suggest_replies`, which attaches one-click reply suggestions. If the reply has no block for a surface rendered in that turn, the SDK adds it: before the reply text on `message/send`, after it on `message/stream`.
+- **LLM orchestrators**: create the orchestrator with `enable_platform_skills=True`. That loads the `a2ui-rendering` and `a2ui-ux-patterns` skills and adds two tools: `render_a2ui_surface`, which validates a nested component tree against the catalog and returns the block to put in the reply, and `suggest_replies`, which attaches one-click reply suggestions. The suggestions go with the reply of the turn that called it, also when other turns run at the same time; those of a failed turn are dropped. If the reply has no block for a surface rendered in that turn, the SDK adds it: before the reply text on `message/send`, after it on `message/stream`.
 - **Code**: build the block yourself.
 
 ```python

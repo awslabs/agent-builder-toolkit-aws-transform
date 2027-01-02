@@ -715,3 +715,79 @@ async def test_one_worker_links_a_finished_turn_and_ends_a_failed_one_with_its_n
     assert second.message == "note"
     assert second.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Continue"]
     assert None not in deadlines
+
+
+@pytest.mark.parametrize("sync_agent", [False, True], ids=["async agent", "sync agent"])
+async def test_the_chips_of_a_turn_go_with_its_own_reply(
+    agent_result: AgentResult, sync_agent: bool
+) -> None:
+    """A reply to another message that is built while the turn runs takes none of its chips."""
+    clear_suggestions()
+    handler = _user_handler()
+    request = _chat_user_request()
+    other_message = A2AMessage(role="user", parts=[], messageId="other", kind="message")
+    other_replies: List[Any] = []
+
+    def process(_request: Any) -> AgentResult:
+        add_suggestions(["Approve the plan"])
+        # What the message handler does for another user's message whose wait has ended.
+        contextvars.Context().run(
+            lambda: other_replies.append(
+                convert_queue_response_to_send_message_output(None, other_message).result
+            )
+        )
+        return agent_result
+
+    agent = create_autospec(
+        BaseAgent if sync_agent else AsyncBaseAgent, spec_set=True, instance=True
+    )
+    (agent.process_message if sync_agent else agent.process_message_async).side_effect = process
+    handler.request_queue.dequeue.side_effect = [request, asyncio.CancelledError()]
+    await handler.start_processing(AsyncMock(return_value=agent))
+
+    assert [reply.metadata for reply in other_replies] == [{}]
+    response = await handler.response_store.get_response(request.request_id)
+    assert response.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Approve the plan"]
+    own = convert_queue_response_to_send_message_output(response, other_message).result
+    assert own.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["Approve the plan"]
+    assert own.extensions.count(A2A_CHAT_SUGGESTIONS_EXT) == 1
+
+
+async def test_the_chips_of_a_failed_turn_reach_no_reply(agent_result: AgentResult) -> None:
+    clear_suggestions()
+    handler = _user_handler()
+    failing, following = _chat_user_request(), _chat_user_request()
+    handler.request_queue.dequeue.side_effect = [failing, following, asyncio.CancelledError()]
+    agent = create_autospec(AsyncBaseAgent, spec_set=True, instance=True)
+
+    async def process(_request: Any) -> AgentResult:
+        if agent.process_message_async.await_count == 1:
+            add_suggestions(["Approve the plan"])
+            raise RuntimeError("tool failed")
+        return agent_result
+
+    agent.process_message_async.side_effect = process
+    await handler.start_processing(AsyncMock(return_value=agent))
+
+    response = await handler.response_store.get_response(following.request_id)
+    message = A2AMessage(role="user", parts=[], messageId="m", kind="message")
+    assert convert_queue_response_to_send_message_output(response, message).result.metadata == {}
+
+
+def test_the_chips_stored_with_a_reply_win_over_pending_ones() -> None:
+    """Chips that were added outside a turn wait for a reply that has none of its own."""
+    clear_suggestions()
+    add_suggestions(["pending"])
+    response = QueueResponse(
+        request_id="r",
+        message="done",
+        metadata={A2A_CHAT_SUGGESTIONS_EXT: ["own"]},
+        extensions=[A2A_CHAT_SUGGESTIONS_EXT],
+    )
+    message = A2AMessage(role="user", parts=[], messageId="m", kind="message")
+
+    reply = convert_queue_response_to_send_message_output(response, message).result
+
+    assert reply.metadata[A2A_CHAT_SUGGESTIONS_EXT] == ["own"]
+    assert reply.extensions == [A2A_CHAT_SUGGESTIONS_EXT]
+    assert get_and_consume_suggestions() == ["pending"]

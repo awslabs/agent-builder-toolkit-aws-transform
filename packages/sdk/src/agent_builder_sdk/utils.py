@@ -85,11 +85,13 @@ def convert_queue_response_to_send_message_output(
         if A2A_SOURCE_INFORMATION_EXT in metadata and A2A_SOURCE_INFORMATION_EXT not in extensions:
             extensions.append(A2A_SOURCE_INFORMATION_EXT)
 
-        pending_suggestions = get_and_consume_suggestions()
-        if pending_suggestions:
-            metadata[A2A_CHAT_SUGGESTIONS_EXT] = pending_suggestions
-            if A2A_CHAT_SUGGESTIONS_EXT not in extensions:
-                extensions.append(A2A_CHAT_SUGGESTIONS_EXT)
+        # Suggestions on the response are those of its own turn.
+        if A2A_CHAT_SUGGESTIONS_EXT not in metadata:
+            pending_suggestions = get_and_consume_suggestions()
+            if pending_suggestions:
+                metadata[A2A_CHAT_SUGGESTIONS_EXT] = pending_suggestions
+                if A2A_CHAT_SUGGESTIONS_EXT not in extensions:
+                    extensions.append(A2A_CHAT_SUGGESTIONS_EXT)
 
         result = A2AMessage(
             role="agent",

@@ -11,7 +11,6 @@ a queue and store responses for later retrieval.
 import asyncio
 import logging
 import time
-from contextlib import nullcontext
 from contextvars import Token
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -41,7 +40,6 @@ from ..orchestrator_strands.conversation.repository import (
 from ..ui_chat.a2ui import add_missing_surfaces
 from ..ui_chat.artifact_delivery import _reply_with_artifact_deeplinks
 from ..util.suggestions_manager import (
-    clear_suggestions,
     get_and_consume_suggestions,
     turn_scope,
 )
@@ -95,7 +93,7 @@ class QueueRequestHandler(RequestHandler):
         # Dequeued turns whose messages are stored. A turn submitted with persist=False is not
         # counted, so a value above zero means the conversation has started.
         self.persisted_turns_started = 0
-        # Suggestions of the current persist=False turn, for its stored response.
+        # Suggestions of the current turn, for its stored response.
         self._turn_suggestions: Optional[List[str]] = None
 
     async def receive_request(self) -> Optional[Dict[str, Any]]:
@@ -326,15 +324,13 @@ class QueueRequestHandler(RequestHandler):
                         persist_token = conversation_persist.set(persist)
                         try:
                             # Any message/send reply built meanwhile takes the shared suggestions,
-                            # so a turn that is not a user's keeps its own out of them.
-                            with nullcontext() if persist else turn_scope():
+                            # so a turn keeps its own out of them.
+                            with turn_scope():
                                 if hasattr(agent, "process_message_async"):
                                     result = await agent.process_message_async(request)
                                 else:
                                     result = await asyncio.to_thread(agent.process_message, request)
-                                self._turn_suggestions = (
-                                    None if persist else get_and_consume_suggestions()
-                                )
+                                self._turn_suggestions = get_and_consume_suggestions()
                         finally:
                             conversation_persist.reset(persist_token)
 
@@ -375,9 +371,6 @@ class QueueRequestHandler(RequestHandler):
                         logger.error(f"Error processing request: {e}")
                         note = turn_error_note.get()
                         if note is not None and note.text is not None and note.explains(e):
-                            # Chips a tool left pending belong to a step the model never showed,
-                            # and the reply converter would put them in place of the note's chip.
-                            clear_suggestions()
                             await self.store_response(note.text, suggestions=note.suggestions)
                         else:
                             await self.handle_request_error(e)

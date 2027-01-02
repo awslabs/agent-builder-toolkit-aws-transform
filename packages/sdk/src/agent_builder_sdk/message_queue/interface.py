@@ -287,7 +287,8 @@ class ResponseStore(ABC):
         Store a request response.
 
         Args:
-            response: The response to store
+            response: The response to store, with its ``metadata`` and ``extensions``: they carry
+                the turn's suggestion chips
 
         Returns:
             True if response was successfully stored, False otherwise

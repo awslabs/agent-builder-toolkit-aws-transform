@@ -5,10 +5,12 @@ Messages handler for A2A message processing
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import uuid
-from dataclasses import replace
+from collections import OrderedDict
+from dataclasses import dataclass, replace
 from typing import Optional, Sequence
 
 from strands.agent import AgentResult
@@ -37,6 +39,7 @@ from agent_builder_sdk.message_queue.interface import RequestPriority, RequestSt
 from agent_builder_sdk.task.task_manager import TaskManager
 from agent_builder_sdk.ui_chat.a2ui import add_missing_surfaces
 from agent_builder_sdk.utils import (
+    MessageInfo,
     convert_queue_response_to_send_message_output,
     convert_subagent_response_to_send_message_output,
     describe_agent_result,
@@ -53,6 +56,18 @@ FAILED_TURN_MESSAGE = (
 )
 _CHAT_SENDER = "ATX_CHAT"
 _FAILED_STATUSES = frozenset({RequestStatus.FAILED, RequestStatus.TIMEOUT})
+# How many recent messages are kept to recognize one that is delivered again. Bounds the memory.
+_REMEMBERED_MESSAGES = 256
+
+
+@dataclass
+class _QueuedMessage:
+    """What the deliveries of one message share."""
+
+    key: tuple[Optional[str], str]
+    digest: str
+    request_id: "asyncio.Task[str]"
+    delayed_reply: Optional["asyncio.Task[Optional[QueueResponse]]"] = None
 
 
 def _default_failed_turn_reply(response: QueueResponse) -> QueueResponse:
@@ -122,6 +137,10 @@ class MessageHandler:
         self.extension_handlers = extension_handlers
         self.task_manager = task_manager
         self.reply_on_failed_turn = reply_on_failed_turn
+        # By sender and message id, oldest first.
+        self._queued_messages: "OrderedDict[tuple[Optional[str], str], _QueuedMessage]" = (
+            OrderedDict()
+        )
 
     async def send_message(self, request: InvocationRequest) -> SendMessageOutput:
         """Process a message request and return the agent's response."""
@@ -277,30 +296,12 @@ class MessageHandler:
             message_info = extract_message_info(request)
             context_id = message_info.context_id
 
-            message = json.dumps(message_info.parts)
-            logger.debug("Processing message: %s", message)
-
-            request_id = await queue.submit_request(
-                message=message,
-                user_id=message_info.user_id,
-                sender=message_info.sender,
-                context_id=message_info.context_id,
-                priority=RequestPriority.NORMAL,
-                agent_instance_id=message_info.sender,
-                task_id=message_info.task_id,
-            )
-
-            # Correlation ids for joining logs to the orchestrator's SendMessage record
-            msg_id = getattr(request.message, "messageId", None)
-            ctx_id = getattr(request.message, "contextId", None)
+            queued = self._queue_once(queue, message_info, request.message.messageId)
+            # Shielded: a delivery that is cancelled must not cancel the submit for the others.
+            request_id = await asyncio.shield(queued.request_id)
 
             log_context = {"queue.request.id": request_id}
             with bound_contextvars(**log_context):
-                logger.info(
-                    f"Submitted request {request_id} for message processing "
-                    f"(messageId={msg_id}, contextId={ctx_id})"
-                )
-
                 # Process extension handlers
                 handler_response = process_extension_handlers(
                     request=request,
@@ -312,11 +313,7 @@ class MessageHandler:
                 )
 
                 if handler_response and message_info.sender:
-                    asyncio.create_task(
-                        self._handle_delayed_response(
-                            request_id, message_info.sender, request.message
-                        )
-                    )
+                    self._reply_later(queued, request_id, message_info.sender, request.message)
                     # Convert ExtensionResponse to QueueResponse
                     queue_response = QueueResponse(
                         request_id=request_id,
@@ -338,18 +335,15 @@ class MessageHandler:
                 if response is None and message_info.sender:
                     logger.info("SendMessage API timeout reached")
 
-                    # TODO: store a reference to this task so it isn't garbage collected
-                    asyncio.create_task(
-                        self._handle_delayed_response(
-                            request_id, message_info.sender, request.message
-                        )
-                    )
+                    self._reply_later(queued, request_id, message_info.sender, request.message)
                     response = QueueResponse(
                         request_id=request_id,
                         context_id=message_info.context_id,
                         message="I'm working on your request and will get back to you shortly.",
                     )
 
+                if response and self._is_failed_turn(response):
+                    self._forget(queued)
                 if response and self._is_failed_chat_turn(response, message_info.sender):
                     response = await self._reply_to_failed_turn(response)
 
@@ -374,11 +368,102 @@ class MessageHandler:
                 logger.debug(f"request_id={request_id} response={result}")
                 return result
 
+    def _queue_once(
+        self, queue: QueueService, message_info: MessageInfo, message_id: str
+    ) -> _QueuedMessage:
+        """Queue the message, or return what an earlier delivery of the same message queued.
+
+        The same message has the same sender, message id and content. It is found while its
+        submit still runs and after its turn has ended, so each delivery gets the one answer. A
+        message whose submit or turn failed is forgotten, so that it can be sent again.
+        """
+        message = json.dumps(message_info.parts)
+        logger.debug("Processing message: %s", message)
+        content = [message_info.user_id, message_info.context_id, message_info.task_id, message]
+        digest = hashlib.sha256(json.dumps(content).encode()).hexdigest()
+        key = (message_info.sender, message_id)
+        known = self._queued_messages.get(key)
+        if known and known.digest == digest:
+            logger.info(f"Message {message_id} was delivered again: waiting on its queued request")
+            return known
+        if known:
+            logger.warning(
+                f"Message id {message_id} came again with other content: queued as a new message"
+            )
+
+        submit = asyncio.create_task(self._submit(queue, message_info, message, message_id))
+        queued = _QueuedMessage(key, digest, submit)
+        if not message_id:
+            return queued
+
+        def forget_if_failed(submit: "asyncio.Task[str]") -> None:
+            if submit.cancelled() or submit.exception() is not None:
+                self._forget(queued)
+
+        queued.request_id.add_done_callback(forget_if_failed)
+        self._queued_messages[key] = queued
+        self._queued_messages.move_to_end(key)
+        if len(self._queued_messages) > _REMEMBERED_MESSAGES:
+            self._queued_messages.popitem(last=False)
+        return queued
+
+    def _forget(self, queued: _QueuedMessage) -> None:
+        if self._queued_messages.get(queued.key) is queued:
+            del self._queued_messages[queued.key]
+
+    async def _submit(
+        self, queue: QueueService, message_info: MessageInfo, message: str, message_id: str
+    ) -> str:
+        request_id = await queue.submit_request(
+            message=message,
+            user_id=message_info.user_id,
+            sender=message_info.sender,
+            context_id=message_info.context_id,
+            priority=RequestPriority.NORMAL,
+            agent_instance_id=message_info.sender,
+            task_id=message_info.task_id,
+        )
+        with bound_contextvars(**{"queue.request.id": request_id}):
+            # Correlation ids for joining logs to the orchestrator's SendMessage record
+            logger.info(
+                f"Submitted request {request_id} for message processing "
+                f"(messageId={message_id}, contextId={message_info.context_id})"
+            )
+        return request_id
+
+    def _reply_later(
+        self, queued: _QueuedMessage, request_id: str, sender: str, message: A2AMessage
+    ) -> None:
+        """Send the turn's answer once it is ready.
+
+        One delivery of a message starts this. A later one starts it again only when the answer
+        was not ready in time or its send failed.
+        """
+        earlier = queued.delayed_reply
+        if earlier and not (earlier.done() and earlier.result() is None):
+            return
+
+        def forget_if_failed(reply: "asyncio.Task[Optional[QueueResponse]]") -> None:
+            response = None if reply.cancelled() else reply.result()
+            if response and self._is_failed_turn(response):
+                self._forget(queued)
+
+        queued.delayed_reply = asyncio.create_task(
+            self._handle_delayed_response(request_id, sender, message)
+        )
+        queued.delayed_reply.add_done_callback(forget_if_failed)
+
+    def _is_failed_turn(self, response: QueueResponse) -> bool:
+        # A turn that raised with no text has an empty error_message, so check the status too.
+        return bool(response.error_message) or response.status in _FAILED_STATUSES
+
     def _is_failed_chat_turn(self, response: QueueResponse, sender: Optional[str]) -> bool:
         # Chat only: a calling agent would run the reply text as a new turn of its own.
-        # A turn that raised with no text has an empty error_message, so check the status too.
-        failed = bool(response.error_message) or response.status in _FAILED_STATUSES
-        return self.reply_on_failed_turn and failed and sender == _CHAT_SENDER
+        return (
+            self.reply_on_failed_turn
+            and self._is_failed_turn(response)
+            and sender == _CHAT_SENDER
+        )
 
     async def _reply_to_failed_turn(self, response: QueueResponse) -> QueueResponse:
         logger.warning(f"Request {response.request_id} failed: {response.error_message}")
@@ -411,12 +496,15 @@ class MessageHandler:
 
     async def _handle_delayed_response(
         self, request_id: str, sender: str, original_message: A2AMessage
-    ):
-        """Handle delayed agent responses that exceed the initial timeout period."""
+    ) -> Optional[QueueResponse]:
+        """Handle delayed agent responses that exceed the initial timeout period.
+
+        Returns the turn's response, or None when it was not ready in time or its send failed.
+        """
         try:
             if self.queue is None:
                 logger.error("Queue is not available for delayed response handling")
-                return
+                return None
 
             logger.info(f"Starting delayed response monitoring for request {request_id}")
 
@@ -425,6 +513,7 @@ class MessageHandler:
                 request_id=request_id, timeout=self._delayed_timeout, poll_interval=1
             )
 
+            turn_response = delayed_response
             if delayed_response:
                 logger.info(f"Received delayed response for request: {request_id}")
                 logger.debug(f"request_id={request_id} response={delayed_response}")
@@ -452,7 +541,7 @@ class MessageHandler:
                     logger.warning(
                         f"Cannot send A2ATask in delayed response path for request: {request_id}"
                     )
-                    return
+                    return None
 
                 logger.info(f"Sending delayed response for request: {request_id}")
 
@@ -469,7 +558,9 @@ class MessageHandler:
                     logger.error(
                         f"Failed to send delayed response for request {request_id}: {send_error}"
                     )
+                    return None
+            return turn_response
 
         except Exception as e:
             logger.error(f"Error waiting for response: {e}")
-            return
+            return None
