@@ -100,19 +100,22 @@ Fixed choices:
   so the image needs no git):
   pip install {pip_runtime}
 
-Then run a local check with no AWS calls: before it imports the agent, the check script sets
-STAGE=prod and AWS_REGION=us-east-1 and patches botocore.endpoint.Endpoint.make_request to raise, so
-that no request can leave. It writes only in the agent folder or /tmp. Do not print the environment.
+Then run a local check with no AWS calls and no server: before it imports the agent, the check
+script sets STAGE=prod and AWS_REGION=us-east-1 and patches botocore.endpoint.Endpoint.make_request
+to raise, so that no request can leave. It also replaces
+httpx.AsyncHTTPTransport.handle_async_request with an async function that waits a number of seconds
+and then returns httpx.Response(200, text="RUN_FINISHED"), so that the tool's POST gets its answer
+without a server. It writes only in the agent folder or /tmp. Do not print the environment.
 Build the agent the way the container's entrypoint does, show me the model's tool list (it must hold
-second_turn_check and second_turn_result). Then call second_turn_check and after it
-second_turn_result with /kiro/.venv/bin/python, against a small stub HTTP server that the check
-script runs on 127.0.0.1:8080 and that answers with the text RUN_FINISHED. Do this two times, each in
-a new process: the first time the stub answers after 1 second, the second time after 25 seconds. Show
-me the codes. Do not build or deploy yet.
+second_turn_check and second_turn_result). Then await second_turn_check() and after it
+second_turn_result() in one asyncio.run: the task of the first tool lives in that event loop. Do this
+two times with /kiro/.venv/bin/python, each in a new process: the first time the answer comes after 1
+second, the second time after 25 seconds. Show me the codes. Do not start a server, build or deploy
+yet.
 ```
 
-Expected: the tool list holds both tools. The codes are 84823 and 85907 for the quick stub, 84281 and
-85907 for the slow one.
+Expected: the tool list holds both tools. The codes are 84823 and 85907 when the answer comes after 1
+second, 84281 and 85907 when it comes after 25 seconds.
 
 ## 3. Build the image and deploy it
 
