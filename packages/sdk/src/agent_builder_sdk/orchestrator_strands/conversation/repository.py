@@ -81,6 +81,26 @@ class ConversationRepository(ABC):
         """
         pass
 
+    def turn_started(self, agent: Agent) -> None:
+        """
+        Take note that a turn of the agent's context starts. It has stored no message yet.
+
+        A repository that shows one context's messages to another can then tell a turn that still
+        runs from one that was interrupted. A turn that is not stored (``conversation_persist``
+        is False) is not reported. The default does nothing.
+
+        Args:
+            agent: The agent providing the conversation context
+        """
+
+    def turn_ended(self, agent: Agent) -> None:
+        """
+        Take note that the turn is over, also when it failed. The default does nothing.
+
+        Args:
+            agent: The agent providing the conversation context
+        """
+
     def fold_history_for_agent(
         self, folded: List[Message], replacement: List[Message], agent: Agent
     ) -> bool:

@@ -691,9 +691,17 @@ def write_content_to_file(content: str, file_path: str) -> None:
 
 
 INTERRUPTED_TURN_TEXT = "[No response: this request was interrupted before it completed.]"
+# The same places in the history of a turn that still runs, as another turn reads it.
+RUNNING_TURN_TEXT = "[No response yet: another turn is still working on this request.]"
+RUNNING_TOOL_TEXT = (
+    "This call is still running in another turn, which will get its result. "
+    "Do not make the call again."
+)
 
 
-def reconcile_unanswered_user_turns(messages: List[Any]) -> List[Any]:
+def reconcile_unanswered_user_turns(
+    messages: List[Any], last_turn_running: bool = False
+) -> List[Any]:
     """Insert a placeholder assistant reply after each user message that never got one.
 
     A turn that is aborted (timeout, client disconnect, crash) has already persisted its user
@@ -705,6 +713,9 @@ def reconcile_unanswered_user_turns(messages: List[Any]) -> List[Any]:
     mutates the caller's messages and leaves a well-formed history unchanged. Unanswered
     blank-reply continuations are dropped first; an answered one directly follows the turn it
     re-asks, so it is left alone and does not count as that turn's missing reply.
+
+    With ``last_turn_running`` the last message is that of a turn that still runs, and its
+    placeholder says so.
     """
     from agent_builder_sdk.orchestrator_strands.hooks.blank_reply_hook_provider import (
         BLANK_REPLY_CONTINUATION_MARKER,
@@ -728,12 +739,16 @@ def reconcile_unanswered_user_turns(messages: List[Any]) -> List[Any]:
             and following.get("role") == "user"
             and not is_continuation(following)
         ):
-            result.append({"role": "assistant", "content": [{"text": INTERRUPTED_TURN_TEXT}]})
+            running = last_turn_running and following is None
+            text = RUNNING_TURN_TEXT if running else INTERRUPTED_TURN_TEXT
+            result.append({"role": "assistant", "content": [{"text": text}]})
     return result
 
 
-def reconcile_dangling_tool_uses(messages: List[Any]) -> List[Any]:
-    """Insert error tool results immediately after assistant tool uses left unresolved.
+def reconcile_dangling_tool_uses(
+    messages: List[Any], last_turn_running: bool = False
+) -> List[Any]:
+    """Insert tool results immediately after assistant tool uses left unresolved.
 
     Bedrock requires a toolUse to be answered in the message that IMMEDIATELY follows it, so a
     result appearing later in the list is as invalid as a missing one — hence only the next
@@ -743,6 +758,9 @@ def reconcile_dangling_tool_uses(messages: List[Any]) -> List[Any]:
     Never mutates a message: a turn whose results arrived only in part gets a copy of its result
     message with the missing ones appended. So the caller's stored objects — which the loaded
     messages alias — are left untouched, and a well-formed history round-trips unchanged.
+
+    With ``last_turn_running`` the last message is that of a turn that still runs. The results for
+    its open tool uses say so and are not errors: an error invites the model to call again.
     """
     if not messages:
         return messages
@@ -779,12 +797,18 @@ def reconcile_dangling_tool_uses(messages: List[Any]) -> List[Any]:
             if tool_use_id not in following_tool_result_ids
         ]
         if unmatched_tool_use_ids:
-            error_blocks: List[Any] = [
+            running = last_turn_running and idx == len(result) - 1
+            text = (
+                RUNNING_TOOL_TEXT
+                if running
+                else "Tool did not complete; the turn was interrupted."
+            )
+            repair_blocks: List[Any] = [
                 {
                     "toolResult": {
                         "toolUseId": tool_use_id,
-                        "content": [{"text": "Tool did not complete; the turn was interrupted."}],
-                        "status": "error",
+                        "content": [{"text": text}],
+                        "status": "success" if running else "error",
                     }
                 }
                 for tool_use_id in unmatched_tool_use_ids
@@ -796,14 +820,14 @@ def reconcile_dangling_tool_uses(messages: List[Any]) -> List[Any]:
                 partial_message = result[idx + 1]
                 result[idx + 1] = {
                     **partial_message,
-                    "content": [*(partial_message.get("content") or []), *error_blocks],
+                    "content": [*(partial_message.get("content") or []), *repair_blocks],
                 }
             else:
                 # Leaves two adjacent user turns when the next message is user text. That is the
                 # shape BedrockModel._separate_tool_result_turns normalises request-locally, so do
                 # NOT "fix" it by merging the results into that message — a turn carrying both
                 # conversation and toolResult blocks is rejected outright.
-                result.insert(idx + 1, {"role": "user", "content": error_blocks})
+                result.insert(idx + 1, {"role": "user", "content": repair_blocks})
             idx += 2
         else:
             idx += 1

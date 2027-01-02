@@ -9,7 +9,7 @@ import tempfile
 import threading
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, TypedDict, cast
+from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 
 from strands.agent import Agent
 from strands.types.content import Message
@@ -127,6 +127,9 @@ class FileMultiSourceConversationRepository(ConversationRepository):
             MessageSourceType.SUBAGENT.value: {},
             MessageSourceType.NOTIFICATION.value: {DEFAULT_SOURCE_ID: []},
         }
+        # The running NOTIFICATION turn: its agent, and how many notification messages were stored
+        # when it started. None while none runs. In memory only: after a restart no turn runs.
+        self._running_notification: Optional[Tuple[Agent, int]] = None
 
         # Load conversation state if available
         self.load()
@@ -156,6 +159,23 @@ class FileMultiSourceConversationRepository(ConversationRepository):
                 source_id = DEFAULT_SOURCE_ID
 
         return source_type, source_id
+
+    def turn_started(self, agent: Agent) -> None:
+        """Note where the running NOTIFICATION turn starts; turns of other sources are ignored."""
+        if self._get_source_info(agent)[0] == MessageSourceType.NOTIFICATION:
+            with self._lock:
+                self._running_notification = (agent, len(self._notifications()))
+
+    def turn_ended(self, agent: Agent) -> None:
+        """Note that the NOTIFICATION turn of this agent is over."""
+        # By agent, not by source: a streamed turn that lost its client can end in a task without
+        # the source variables, where every source reads as NOTIFICATION.
+        with self._lock:
+            if self._running_notification and self._running_notification[0] is agent:
+                self._running_notification = None
+
+    def _notifications(self) -> List[ConversationMessage]:
+        return self.conversations[MessageSourceType.NOTIFICATION.value][DEFAULT_SOURCE_ID]
 
     def add_message_for_agent(self, message: Message, agent: Agent) -> None:
         """
@@ -222,16 +242,21 @@ class FileMultiSourceConversationRepository(ConversationRepository):
 
             # For users, also include notifications
             if source_type == MessageSourceType.USER:
-                notifications = [
-                    msg.to_message()
-                    for msg in self.conversations[MessageSourceType.NOTIFICATION.value][
-                        DEFAULT_SOURCE_ID
-                    ]
-                ]
-                # Closed on their own, so an aborted notification turn does not end the history
-                # unanswered and a notification reply never counts as the user's missing reply.
+                notifications = [msg.to_message() for msg in self._notifications()]
+                # Until the running turn has stored a message, the last one is an earlier turn's.
+                turn = self._running_notification
+                running = turn is not None and len(notifications) > turn[1]
+                # Repaired on their own, so a notification turn that stopped or is still inside a
+                # tool does not end the history unanswered or with an open toolUse, and a
+                # notification reply never counts as the user's missing reply. The notification
+                # conversation itself is not written: its own turn may still store the real result.
                 history.extend(
-                    reconcile_unanswered_user_turns(notifications) if repair else notifications
+                    reconcile_unanswered_user_turns(
+                        reconcile_dangling_tool_uses(notifications, last_turn_running=running),
+                        last_turn_running=running,
+                    )
+                    if repair
+                    else notifications
                 )
 
             return history

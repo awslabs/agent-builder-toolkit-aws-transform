@@ -3341,7 +3341,7 @@
     "module": "agent_builder_sdk.orchestrator_strands.conversation.file_repository",
     "docstring": "File-based implementation of the multi-source conversation repository.\n\nStores conversations in a JSON file on disk. If no storage directory is provided,\na default directory in the system's temporary directory is used.",
     "signature": "FileMultiSourceConversationRepository(storage_dir: Optional[str] = None)",
-    "description": "Extends: ConversationRepository\n\nParameters:\n  storage_dir: Optional[str] (default=None) - Directory to store conversation history. If None, a default directory in the system's temporary directory is used.\n\nMethods:\n  add_message_for_agent(message: Message, agent: Agent) -> None\n  get_conversation_history_for_agent(agent: Agent) -> List[Message]\n  fold_history_for_agent(folded: List[Message], replacement: List[Message], agent: Agent) -> bool\n  save() -> None\n  load() -> None"
+    "description": "Extends: ConversationRepository\n\nParameters:\n  storage_dir: Optional[str] (default=None) - Directory to store conversation history. If None, a default directory in the system's temporary directory is used.\n\nMethods:\n  turn_started(agent: Agent) -> None\n  turn_ended(agent: Agent) -> None\n  add_message_for_agent(message: Message, agent: Agent) -> None\n  get_conversation_history_for_agent(agent: Agent) -> List[Message]\n  fold_history_for_agent(folded: List[Message], replacement: List[Message], agent: Agent) -> bool\n  save() -> None\n  load() -> None"
   },
   {
     "name": "FileMultiSourceConversationRepository.add_message_for_agent",
@@ -3382,6 +3382,22 @@
     "module": "agent_builder_sdk.orchestrator_strands.conversation.file_repository",
     "docstring": "Save the conversations to disk.",
     "signature": "save() -> None"
+  },
+  {
+    "name": "FileMultiSourceConversationRepository.turn_ended",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/file_repository.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.file_repository",
+    "docstring": "Note that the NOTIFICATION turn of this agent is over.",
+    "signature": "turn_ended(agent: Agent) -> None"
+  },
+  {
+    "name": "FileMultiSourceConversationRepository.turn_started",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/file_repository.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.file_repository",
+    "docstring": "Note where the running NOTIFICATION turn starts; turns of other sources are ignored.",
+    "signature": "turn_started(agent: Agent) -> None"
   },
   {
     "name": "SerializedConversations",
@@ -3458,7 +3474,7 @@
     "module": "agent_builder_sdk.orchestrator_strands.conversation.repository",
     "docstring": "Repository interface for managing multi-source conversations.\n\nProvides storage and retrieval of conversation histories for different\nmessage sources, with support for user-specific, task-specific, and\nnotification messages.",
     "signature": "ConversationRepository()",
-    "description": "Extends: ABC\n\nMethods:\n  add_message_for_agent(message: Message, agent: Agent) -> None\n  get_conversation_history_for_agent(agent: Agent) -> List[Message]\n  fold_history_for_agent(folded: List[Message], replacement: List[Message], agent: Agent) -> bool\n  save() -> None\n  load() -> None"
+    "description": "Extends: ABC\n\nMethods:\n  add_message_for_agent(message: Message, agent: Agent) -> None\n  get_conversation_history_for_agent(agent: Agent) -> List[Message]\n  turn_started(agent: Agent) -> None\n  turn_ended(agent: Agent) -> None\n  fold_history_for_agent(folded: List[Message], replacement: List[Message], agent: Agent) -> bool\n  save() -> None\n  load() -> None"
   },
   {
     "name": "ConversationRepository.add_message_for_agent",
@@ -3499,6 +3515,22 @@
     "module": "agent_builder_sdk.orchestrator_strands.conversation.repository",
     "docstring": "Persist conversations to storage.",
     "signature": "save() -> None"
+  },
+  {
+    "name": "ConversationRepository.turn_ended",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/repository.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.repository",
+    "docstring": "Take note that the turn is over, also when it failed. The default does nothing.\n\nArgs:\n    agent: The agent providing the conversation context",
+    "signature": "turn_ended(agent: Agent) -> None"
+  },
+  {
+    "name": "ConversationRepository.turn_started",
+    "kind": "method",
+    "file": "agent_builder_sdk/orchestrator_strands/conversation/repository.py",
+    "module": "agent_builder_sdk.orchestrator_strands.conversation.repository",
+    "docstring": "Take note that a turn of the agent's context starts. It has stored no message yet.\n\nA repository that shows one context's messages to another can then tell a turn that still\nruns from one that was interrupted. A turn that is not stored (``conversation_persist``\nis False) is not reported. The default does nothing.\n\nArgs:\n    agent: The agent providing the conversation context",
+    "signature": "turn_started(agent: Agent) -> None"
   },
   {
     "name": "TurnErrorNote",
@@ -5512,18 +5544,18 @@
     "kind": "function",
     "file": "agent_builder_sdk/utils.py",
     "module": "agent_builder_sdk.utils",
-    "docstring": "Insert error tool results immediately after assistant tool uses left unresolved.\n\nBedrock requires a toolUse to be answered in the message that IMMEDIATELY follows it, so a\nresult appearing later in the list is as invalid as a missing one — hence only the next\nmessage is consulted. History is persisted per message, before a tool runs, so an interrupted\nturn leaves an unpaired toolUse on disk that fails every later Converse call until repaired.\n\nNever mutates a message: a turn whose results arrived only in part gets a copy of its result\nmessage with the missing ones appended. So the caller's stored objects — which the loaded\nmessages alias — are left untouched, and a well-formed history round-trips unchanged.",
-    "signature": "reconcile_dangling_tool_uses(messages: List[Any]) -> List[Any]",
-    "description": "Parameters:\n  messages: List[Any] (required)"
+    "docstring": "Insert tool results immediately after assistant tool uses left unresolved.\n\nBedrock requires a toolUse to be answered in the message that IMMEDIATELY follows it, so a\nresult appearing later in the list is as invalid as a missing one — hence only the next\nmessage is consulted. History is persisted per message, before a tool runs, so an interrupted\nturn leaves an unpaired toolUse on disk that fails every later Converse call until repaired.\n\nNever mutates a message: a turn whose results arrived only in part gets a copy of its result\nmessage with the missing ones appended. So the caller's stored objects — which the loaded\nmessages alias — are left untouched, and a well-formed history round-trips unchanged.\n\nWith ``last_turn_running`` the last message is that of a turn that still runs. The results for\nits open tool uses say so and are not errors: an error invites the model to call again.",
+    "signature": "reconcile_dangling_tool_uses(messages: List[Any], last_turn_running: bool = False) -> List[Any]",
+    "description": "Parameters:\n  messages: List[Any] (required)\n  last_turn_running: bool (default=False)"
   },
   {
     "name": "reconcile_unanswered_user_turns",
     "kind": "function",
     "file": "agent_builder_sdk/utils.py",
     "module": "agent_builder_sdk.utils",
-    "docstring": "Insert a placeholder assistant reply after each user message that never got one.\n\nA turn that is aborted (timeout, client disconnect, crash) has already persisted its user\nmessage but no reply. Left as is, the next turn sends two user messages in a row and the model\nanswers the earlier one. History is loaded before the new prompt is appended, so a trailing\nuser message is unanswered, unless another invocation for the same source is still answering\nit (a concurrent turn on a shared repository); that reader then sees the placeholder, which is\nno worse than two user messages in a row. Like reconcile_dangling_tool_uses, this never\nmutates the caller's messages and leaves a well-formed history unchanged. Unanswered\nblank-reply continuations are dropped first; an answered one directly follows the turn it\nre-asks, so it is left alone and does not count as that turn's missing reply.",
-    "signature": "reconcile_unanswered_user_turns(messages: List[Any]) -> List[Any]",
-    "description": "Parameters:\n  messages: List[Any] (required)"
+    "docstring": "Insert a placeholder assistant reply after each user message that never got one.\n\nA turn that is aborted (timeout, client disconnect, crash) has already persisted its user\nmessage but no reply. Left as is, the next turn sends two user messages in a row and the model\nanswers the earlier one. History is loaded before the new prompt is appended, so a trailing\nuser message is unanswered, unless another invocation for the same source is still answering\nit (a concurrent turn on a shared repository); that reader then sees the placeholder, which is\nno worse than two user messages in a row. Like reconcile_dangling_tool_uses, this never\nmutates the caller's messages and leaves a well-formed history unchanged. Unanswered\nblank-reply continuations are dropped first; an answered one directly follows the turn it\nre-asks, so it is left alone and does not count as that turn's missing reply.\n\nWith ``last_turn_running`` the last message is that of a turn that still runs, and its\nplaceholder says so.",
+    "signature": "reconcile_unanswered_user_turns(messages: List[Any], last_turn_running: bool = False) -> List[Any]",
+    "description": "Parameters:\n  messages: List[Any] (required)\n  last_turn_running: bool (default=False)"
   },
   {
     "name": "write_content_to_file",

@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the ConversationHookProvider class."""
 
+import asyncio
+import copy
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator, List, Tuple
 from unittest.mock import Mock, patch
 
 import pytest
@@ -69,7 +71,7 @@ def test_register_hooks(hook_provider, mock_registry):
     hook_provider.register_hooks(mock_registry)
 
     # Verify all hooks were registered
-    assert mock_registry.add_callback.call_count == 3
+    assert mock_registry.add_callback.call_count == 4
 
     # Get the registered event types
     registered_events = [call.args[0] for call in mock_registry.add_callback.call_args_list]
@@ -212,6 +214,86 @@ def test_force_stopped_turn_is_stored_with_its_answer(tmp_path):
     assert INTERRUPTED_TURN_TEXT not in str(second_input)
 
 
+def test_a_user_turn_beside_a_running_notification_turn_stores_no_repair_text(
+    tmp_path: Path,
+) -> None:
+    """A user turn that runs while a notification turn is inside a tool sends the model a request
+    with that call answered, and stores none of the repair: the notification turn's own result
+    arrives later and is what every later view holds."""
+    from agent_builder_sdk.orchestrator_strands.conversation.constants import (
+        DEFAULT_SOURCE_ID,
+        MessageSourceType,
+    )
+    from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
+        FileMultiSourceConversationRepository,
+    )
+    from agent_builder_sdk.orchestrator_strands.conversation.repository import (
+        conversation_source_id,
+        conversation_source_type,
+    )
+    from agent_builder_sdk.utils import INTERRUPTED_TURN_TEXT
+
+    def as_source(source_type: MessageSourceType, source_id: str) -> None:
+        conversation_source_type.set(source_type)
+        conversation_source_id.set(source_id)
+
+    repository = FileMultiSourceConversationRepository(storage_dir=str(tmp_path))
+    notification_agent = Mock(spec=Agent)
+    notification = Message(role="user", content=[ContentBlock(text="HITL task 1 is submitted")])
+    tool_use = ContentBlock(toolUse={"toolUseId": "N1", "name": "preflight", "input": {}})
+    as_source(MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID)
+    repository.add_message_for_agent(notification, notification_agent)
+    repository.add_message_for_agent(
+        Message(role="assistant", content=[tool_use]), notification_agent
+    )
+
+    def stored(source_type: MessageSourceType, source_id: str) -> List[Tuple[str, Any]]:
+        # Role and content only: Strands stamps a tracking id into each message it loads.
+        conversation = repository.conversations[source_type.value][source_id]
+        return [(entry.message["role"], entry.message["content"]) for entry in conversation]
+
+    before = copy.deepcopy(stored(MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID))
+
+    model = _ScriptedModel([_text_turn("It is still checking.")])
+    agent = Agent(
+        model=model,
+        hooks=[ConversationHookProvider(repository=repository)],
+        callback_handler=None,
+    )
+    as_source(MessageSourceType.USER, "u1")
+    agent("is it working?")
+
+    request = model.seen[0]
+    assert [message["role"] for message in request] == ["user", "assistant"] * 2 + ["user"]
+    assert request[2]["content"][0]["toolResult"]["toolUseId"] == "N1"
+    assert request[3]["content"] == [{"text": INTERRUPTED_TURN_TEXT}]
+    assert stored(MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID) == before
+    assert stored(MessageSourceType.USER, "u1") == [
+        ("user", [{"text": "is it working?"}]),
+        ("assistant", [{"text": "It is still checking."}]),
+    ]
+
+    real_result = ContentBlock(
+        toolResult={"toolUseId": "N1", "content": [{"text": "preflight ok"}], "status": "success"}
+    )
+    as_source(MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID)
+    repository.add_message_for_agent(
+        Message(role="user", content=[real_result]), notification_agent
+    )
+    repository.add_message_for_agent(
+        Message(role="assistant", content=[ContentBlock(text="verified")]), notification_agent
+    )
+    as_source(MessageSourceType.USER, "u1")
+    view = repository.get_conversation_history_for_agent(agent)
+
+    assert [message["content"] for message in view[2:]] == [
+        [{"text": "HITL task 1 is submitted"}],
+        [tool_use],
+        [real_result],
+        [{"text": "verified"}],
+    ]
+
+
 async def test_a_fold_by_the_conversation_manager_shortens_the_next_turns(tmp_path: Path) -> None:
     """The messages a manager reads from ``agent.messages`` are the stored ones, so the fold it
     asks for is found in the store and the next turn starts from the summary."""
@@ -299,3 +381,91 @@ def test_after_invocation_hook_stores_no_forced_reply_when_persist_is_off(
     hook_provider.repository.add_message_for_agent.assert_not_called()
     hook_provider.repository.save.assert_not_called()
     assert len(mock_agent.messages) == 1
+
+
+@pytest.mark.parametrize("end", ["finishes", "fails", "is cancelled", "fails and a hook fails"])
+async def test_a_user_turn_sees_whether_the_notification_turn_beside_it_still_runs(
+    tmp_path: Path, end: str
+) -> None:
+    """While the notification turn is inside its tool, the user's model reads that the call still
+    runs. Once that turn is over, the next user turn reads how it ended."""
+    from strands import tool
+
+    from agent_builder_sdk.orchestrator_strands.conversation.constants import (
+        DEFAULT_SOURCE_ID,
+        MessageSourceType,
+    )
+    from agent_builder_sdk.orchestrator_strands.conversation.file_repository import (
+        FileMultiSourceConversationRepository,
+    )
+    from agent_builder_sdk.orchestrator_strands.conversation.repository import (
+        conversation_source_id,
+        conversation_source_type,
+    )
+    from agent_builder_sdk.utils import RUNNING_TOOL_TEXT, RUNNING_TURN_TEXT
+
+    repository = FileMultiSourceConversationRepository(storage_dir=str(tmp_path))
+    in_tool, leave_tool = asyncio.Event(), asyncio.Event()
+
+    @tool
+    async def preflight() -> str:
+        """Check the upload."""
+        in_tool.set()
+        await leave_tool.wait()
+        return "preflight ok"
+
+    async def turn(model: _ScriptedModel, source: Tuple[MessageSourceType, str], text: str) -> None:
+        conversation_source_type.set(source[0])
+        conversation_source_id.set(source[1])
+        hooks = [ConversationHookProvider(repository=repository)]
+        agent = Agent(model=model, tools=[preflight], hooks=hooks, callback_handler=None)
+        if end == "fails and a hook fails" and source[0] == MessageSourceType.NOTIFICATION:
+            agent.hooks.add_callback(AfterInvocationEvent, Mock(side_effect=RuntimeError("hook")))
+        await agent.invoke_async(text)
+
+    def tool_result(request: List[Message]) -> Tuple[str, str]:
+        (result,) = [b["toolResult"] for m in request for b in m["content"] if "toolResult" in b]
+        return result["status"], result["content"][0]["text"]
+
+    # A scripted model with no turn left raises: the notification turn fails after its tool.
+    reply = [_text_turn("verified")] if end == "finishes" else []
+    notification_model = _ScriptedModel([_tool_use_turn("preflight"), *reply])
+    user_model = _ScriptedModel([_text_turn("It is still checking."), _text_turn("It is done.")])
+    user = (MessageSourceType.USER, "u1")
+    notification_turn = asyncio.create_task(
+        turn(notification_model, (MessageSourceType.NOTIFICATION, DEFAULT_SOURCE_ID), "submitted")
+    )
+    await in_tool.wait()
+    await asyncio.create_task(turn(user_model, user, "is it working?"))
+
+    assert tool_result(user_model.seen[0]) == ("success", RUNNING_TOOL_TEXT)
+
+    if end == "is cancelled":
+        notification_turn.cancel()
+    leave_tool.set()
+    await asyncio.wait([notification_turn])
+    await asyncio.create_task(turn(user_model, user, "and now?"))
+
+    assert RUNNING_TURN_TEXT not in str(user_model.seen[1])
+    status, text = tool_result(user_model.seen[1])
+    if end == "is cancelled":  # the text is the SDK's or, in later Strands releases, Strands' own
+        assert status == "error" and "interrupted" in text
+    else:
+        assert (status, text) == ("success", "preflight ok")
+
+
+def test_a_turn_that_is_not_stored_is_not_reported_to_the_repository(
+    mock_repository: Mock, mock_agent: Mock
+) -> None:
+    """The greeting turn stores no message, so no other turn can see a call of it."""
+    provider = ConversationHookProvider(repository=mock_repository)
+    mock_repository.get_conversation_history_for_agent.return_value = []
+    token = conversation_persist.set(False)
+    try:
+        provider._before_invocation(BeforeInvocationEvent(agent=mock_agent))
+        provider._turn_ended(AfterInvocationEvent(agent=mock_agent))
+    finally:
+        conversation_persist.reset(token)
+
+    mock_repository.turn_started.assert_not_called()
+    mock_repository.turn_ended.assert_not_called()
