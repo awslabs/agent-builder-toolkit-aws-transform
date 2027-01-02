@@ -150,6 +150,8 @@ class CheckpointManager:
         """Roll back to a specific checkpoint, serialized against background checkpointing.
 
         Replaces the files only; it does not rebuild a running agent, queue or response store.
+        Replaced files that this checkpoint does not hold are kept in a ``.checkpoint-kept-*``
+        folder.
         If the directory is read-only or an entry in it cannot be moved, only the changed files
         are replaced and files that are not in the checkpoint remain; the return value is
         still True. If one of them cannot be replaced, it is False and all live files stay.

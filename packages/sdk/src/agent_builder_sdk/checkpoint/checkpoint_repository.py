@@ -50,8 +50,15 @@ _RESTORE_WORK_PREFIX = ".checkpoint-restore-"
 # one is not taken for an interrupted swap.
 _IN_PLACE_WORK_PREFIX = ".checkpoint-in-place-"
 
+# A restore keeps the replaced files that the checkpoint does not hold in folders with this
+# prefix. Nothing removes them: they can be the only copy of data newer than the checkpoint.
+_KEPT_PREFIX = ".checkpoint-kept-"
+
+# The agent server writes these files at each start before it restores. They hold no data.
+_EMPTY_QUEUE_FILES = (b'{"requests": {}, "queue_order": []}', b'{"responses": {}}')
+
 # Entries with these prefixes are never placed by a restore or zipped into a checkpoint.
-_WORK_PREFIXES = (_RESTORE_WORK_PREFIX, _IN_PLACE_WORK_PREFIX)
+_WORK_PREFIXES = (_RESTORE_WORK_PREFIX, _IN_PLACE_WORK_PREFIX, _KEPT_PREFIX)
 
 # Rename failures (cross-device, permission, mount point) that fall back to replacing the
 # changed files one by one.
@@ -321,8 +328,9 @@ class CheckpointRepository:
         """Restore a specific past checkpoint by artifact id.
 
         Replaces the files only; it does not rebuild a running agent, queue or response store.
-        If the directory is read-only or an entry in it cannot be moved, only the changed files
-        are replaced and files that are not in the checkpoint remain. If one of them cannot
+        Replaced files that the checkpoint does not hold are kept in a ``.checkpoint-kept-*``
+        folder. If the directory is read-only or an entry in it cannot be moved, only the changed
+        files are replaced and files that are not in the checkpoint remain. If one of them cannot
         be replaced, it raises and all live files stay.
         """
         restorable = {c["artifactId"] for c in self.list_restorable_checkpoints()}
@@ -471,11 +479,12 @@ class CheckpointRepository:
         fails, the entries already moved are put back. If the destination is read-only
         or entries can't be renamed at all (cross-device, permission, mount point), only
         the changed files are replaced, which leaves files absent from the checkpoint in
-        place (see ``_extract_over_existing``).
+        place (see ``_extract_over_existing``). Replaced files that the checkpoint does not hold
+        are kept (see ``_retire_work_dir``).
 
         Entries that cannot be put back stay in a backup directory inside the destination.
-        The next restore that completes the swap removes it; one that fails or extracts
-        in place does not. If the process is killed during the swap, the next
+        The next restore that completes the swap retires it in the same way; one that fails or
+        extracts in place does not. If the process is killed during the swap, the next
         ``restore_if_available`` puts the entries back first. Restores into one destination
         must not run concurrently. An entry that a writer recreates during a failed swap is
         removed by the put-back.
@@ -493,12 +502,13 @@ class CheckpointRepository:
             backup = work_dir / "backup"
             staged.mkdir()
             backup.mkdir()
-            with zipfile.ZipFile(zip_file_path, "r") as zip_file:
-                zip_file.extractall(staged, _members_to_restore(zip_file).values())
+            # Stays open: the swap moves the ZIP too when the temporary directory is in destination.
+            zip_file = zipfile.ZipFile(zip_file_path, "r")
+            zip_file.extractall(staged, _members_to_restore(zip_file).values())
             for entry in list(destination.iterdir()):
                 if entry.name.startswith(_RESTORE_WORK_PREFIX):
                     scratch.append(entry)
-                else:
+                elif not entry.name.startswith(_KEPT_PREFIX):
                     os.replace(entry, backup / entry.name)
                     backed_up.append(entry.name)
             # os.replace raises on a non-empty name collision instead of nesting into it
@@ -521,12 +531,13 @@ class CheckpointRepository:
             logger.warning(f"Cannot swap {destination} ({e}); extracting over existing files")
             self._extract_over_existing(zip_file_path, destination)
             return
-        # The swap replaced every entry, so this work dir and the backups kept by earlier
-        # failed restores hold only superseded files. Rename this backup first: a kill during
-        # the removal must not look like an interrupted swap.
-        os.replace(backup, work_dir / "superseded")
-        for path in scratch:
-            self._remove_restore_work_dir(path)
+        # Without "staged", a start after a kill does not take this for an interrupted swap.
+        with contextlib.suppress(OSError):
+            staged.rmdir()
+        # The swap replaced every entry: retire this work dir and those of earlier failed restores.
+        with zip_file:
+            for path in scratch:
+                self._retire_work_dir(path / "backup", zip_file)
 
     def _extract_over_existing(self, zip_file_path: str, destination: Path) -> None:
         """Replace the files that differ from the checkpoint by renames; other files stay.
@@ -536,6 +547,7 @@ class CheckpointRepository:
         Then each live entry moves into the work dir and the staged one takes its place. If a
         rename fails (for example a mounted file), all of them are undone. No live file is
         written to, so a symlink or hard link never changes a file outside the destination.
+        The replaced files are kept in a folder beside them (see ``_retire_work_dir``).
         """
         work_dirs: dict[Path, Path] = {}  # live directory -> the work dir in it
         renames: dict[Path, Path] = {}  # source -> target, in order
@@ -589,10 +601,64 @@ class CheckpointRepository:
                 self._remove_restore_work_dir(work_dir)
             raise
         for work_dir in work_dirs.values():
-            self._remove_restore_work_dir(work_dir)
+            self._retire_work_dir(work_dir / "old")
+
+    def _retire_work_dir(self, replaced: Path, zip_file: Optional[zipfile.ZipFile] = None) -> None:
+        """Remove the work dir of ``replaced``, but keep the files that the checkpoint lacks.
+
+        Such a file can be the only copy of data that is newer than the checkpoint. File times
+        do not tell: they can be preserved by a copy or come from another container, so the
+        content is compared with the ZIP; without one, every file is kept. The ZIP itself and the
+        empty queue files are not. The files move to a ``_KEPT_PREFIX`` folder beside the work
+        dir, in the same tree as before.
+        """
+        work_dir = replaced.parent
+        members = _members_to_restore(zip_file) if zip_file else {}
+        zip_name = os.path.basename(zip_file.filename or "") if zip_file else ""
+        kept_files: list[Path] = []
+        stored_files: list[Path] = []
+        if replaced.is_dir():
+            # A directory that cannot be listed can hold such a file too.
+            for root, _, names in os.walk(
+                replaced, onerror=lambda error: kept_files.append(Path(error.filename))
+            ):
+                for path in (Path(root, name) for name in names):
+                    stored = False
+                    with contextlib.suppress(OSError):  # not readable: keep it
+                        if path.is_symlink() or not path.is_file():
+                            continue
+                        info = members.get(path.relative_to(replaced).parts)
+                        stored = (
+                            path.name == zip_name
+                            or path.stat().st_size < 64
+                            and path.read_bytes() in _EMPTY_QUEUE_FILES
+                            or bool(zip_file and info and _has_content(path, zip_file, info))
+                        )
+                    (stored_files if stored else kept_files).append(path)
+        if kept_files:
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            work_id = work_dir.name.rpartition("-")[2]
+            kept = work_dir.with_name(f"{_KEPT_PREFIX}{stamp}-{work_id}")
+            try:
+                os.replace(replaced, kept)
+            except OSError as e:
+                logger.error(f"Could not move the replaced files to {kept} ({e}); see {replaced}")
+                return
+            for path in stored_files:
+                with contextlib.suppress(OSError):
+                    (kept / path.relative_to(replaced)).unlink()
+            for root, _, _ in os.walk(kept, topdown=False):
+                with contextlib.suppress(OSError):  # not empty
+                    os.rmdir(root)
+            logger.warning(
+                f"The restore replaced {len(kept_files)} file(s) with content that the checkpoint "
+                f"does not hold. They are kept in {kept}. The SDK never removes this folder: see "
+                f"'Files That a Restore Keeps Aside' in the developer guide"
+            )
+        self._remove_restore_work_dir(work_dir)
 
     def _remove_in_place_leftovers(self) -> None:
-        """Remove the work dirs of a killed in-place restore; put back a file missing its target."""
+        """Retire the work dirs of a killed in-place restore; put back a file missing its target."""
         for root, dirs, _ in os.walk(self.checkpoint_location):
             for work_dir in (Path(root, d) for d in dirs if d.startswith(_IN_PLACE_WORK_PREFIX)):
                 old = work_dir / "old"
@@ -603,7 +669,7 @@ class CheckpointRepository:
                 except OSError as e:
                     logger.error(f"Could not put back all files; kept in {old}: {e}")
                     continue
-                self._remove_restore_work_dir(work_dir)
+                self._retire_work_dir(old)
 
     def _undo_interrupted_restore(self) -> None:
         """Put back the files of a restore whose process was killed during the swap.

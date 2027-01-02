@@ -1008,7 +1008,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/checkpoint/checkpoint_manager.py",
     "module": "agent_builder_sdk.checkpoint.checkpoint_manager",
-    "docstring": "Roll back to a specific checkpoint, serialized against background checkpointing.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, only the changed files\nare replaced and files that are not in the checkpoint remain; the return value is\nstill True. If one of them cannot be replaced, it is False and all live files stay.",
+    "docstring": "Roll back to a specific checkpoint, serialized against background checkpointing.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nReplaced files that this checkpoint does not hold are kept in a ``.checkpoint-kept-*``\nfolder.\nIf the directory is read-only or an entry in it cannot be moved, only the changed files\nare replaced and files that are not in the checkpoint remain; the return value is\nstill True. If one of them cannot be replaced, it is False and all live files stay.",
     "signature": "restore_checkpoint(artifact_id: str) -> bool"
   },
   {
@@ -1057,7 +1057,7 @@
     "kind": "method",
     "file": "agent_builder_sdk/checkpoint/checkpoint_repository.py",
     "module": "agent_builder_sdk.checkpoint.checkpoint_repository",
-    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nIf the directory is read-only or an entry in it cannot be moved, only the changed files\nare replaced and files that are not in the checkpoint remain. If one of them cannot\nbe replaced, it raises and all live files stay.",
+    "docstring": "Restore a specific past checkpoint by artifact id.\n\nReplaces the files only; it does not rebuild a running agent, queue or response store.\nReplaced files that the checkpoint does not hold are kept in a ``.checkpoint-kept-*``\nfolder. If the directory is read-only or an entry in it cannot be moved, only the changed\nfiles are replaced and files that are not in the checkpoint remain. If one of them cannot\nbe replaced, it raises and all live files stay.",
     "signature": "restore_checkpoint(artifact_id: str, destination_path: Optional[str] = None) -> None"
   },
   {
