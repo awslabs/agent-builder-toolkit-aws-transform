@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import AbstractContextManager, ExitStack, aclosing
 from contextvars import ContextVar, copy_context
 from typing import (
     TYPE_CHECKING,
@@ -55,6 +55,7 @@ from agent_builder_sdk.orchestrator_strands.conversation.repository import (
     conversation_source_id,
     conversation_source_type,
 )
+from agent_builder_sdk.orchestrator_strands.conversation.turns import ConversationTurns
 from agent_builder_sdk.orchestrator_strands.evaluation.evaluate_agent_trajectory import (
     EvaluateAgent,
 )
@@ -525,6 +526,10 @@ class AsyncBaseOrchestrator(
           - Additional custom kwargs can be passed through invoke_kwargs
     """
 
+    # Set by the server on its streaming agents: a streamed turn then waits for the queued turn of
+    # its conversation. None, as on an agent used without the server, never waits.
+    _conversation_turns: Optional[ConversationTurns] = None
+
     @property
     def messages(self) -> Messages:
         try:
@@ -617,7 +622,9 @@ class AsyncBaseOrchestrator(
         threadId. The task/run id is minted here (the agent, as the A2A server, owns Task
         ids). A concurrent invocation on the same agent instance raises
         ``ConcurrencyException`` (Strands allows one at a time); we surface that as a
-        terminal RUN_ERROR frame rather than letting it escape.
+        terminal RUN_ERROR frame rather than letting it escape. With ``_conversation_turns`` set,
+        the turn first waits for a queued turn of its conversation, and a conversation that stays
+        busy ends it with the same frame.
         """
         from strands.types.exceptions import ConcurrencyException
 
@@ -659,8 +666,12 @@ class AsyncBaseOrchestrator(
         state = StreamState(thread_id=conversation_id, context_id=context_id)
         turn_finished = False
         turn_cm: Optional[asyncio.Timeout] = None
+        held_turns: Optional[ConversationTurns] = None
 
         try:
+            if self._conversation_turns is not None:
+                await self._conversation_turns.begin_stream(source_id)
+                held_turns = self._conversation_turns
             # Only enter MCP clients that aren't already active. When the server keeps
             # a shared client open for concurrent streaming, entering it per turn would
             # (a) raise on the second concurrent stream and (b) close it for everyone on
@@ -682,9 +693,14 @@ class AsyncBaseOrchestrator(
                 try:
                     state.turn_deadline = time.monotonic() + cfg.turn_timeout_seconds
                     async with asyncio.timeout(cfg.turn_timeout_seconds) as turn_cm:
-                        async for frame in self._stream_frames(message, state, cfg, **kwargs):
-                            turn_finished = turn_finished or is_final(frame)
-                            yield frame
+                        # Closed here, a turn that the client left ends before its conversation is
+                        # free: dropped, its async tools would still clean up in the next turn.
+                        async with aclosing(
+                            self._stream_frames(message, state, cfg, **kwargs)
+                        ) as frames:
+                            async for frame in frames:
+                                turn_finished = turn_finished or is_final(frame)
+                                yield frame
                 except TimeoutError:
                     if turn_cm is None or not turn_cm.expired():
                         raise
@@ -771,6 +787,9 @@ class AsyncBaseOrchestrator(
                 await _persist_stream_error(context_id, error_msg, state.run_id)
             for frame in to_a2a_error_frames(error_msg, state):
                 yield frame
+        finally:
+            if held_turns is not None:
+                held_turns.end_stream(source_id)
 
     async def _stream_frames(
         self,
@@ -789,24 +808,26 @@ class AsyncBaseOrchestrator(
         # final message under the same id the stream showed. Additive key; the
         # message/send path never sets it, so its hooks are unaffected.
         kwargs["stream_state"] = state
-        async for event in self.stream_async(message, invocation_state=kwargs):
-            # Ahead of adapt(): a client may stop reading at the terminal frame it yields.
-            if isinstance(event, dict) and "result" in event:
-                self._emit_agent_metrics(event["result"])
-            for agui_event in adapt(event, state, cfg):
-                # Events produced off the model stream (suggestion interactions the response hook
-                # built as the final message was assembled) must ride BEFORE the terminal — drain
-                # state.side_events just ahead of RUN_FINISHED so the chips arrive with the response,
-                # not after the run closed. The hook fills side_events on the final model call, which
-                # precedes this terminal event, so they are ready here. Each side event is already a
-                # wire-ready model that to_a2a_frames maps like any content event.
-                if isinstance(agui_event, RunFinishedEvent) and state.side_events:
-                    for side_event in state.side_events:
-                        for frame in to_a2a_frames(side_event, state):
-                            yield frame
-                    state.side_events.clear()
-                for frame in to_a2a_frames(agui_event, state):
-                    yield frame
+        async with aclosing(self.stream_async(message, invocation_state=kwargs)) as events:
+            async for event in events:
+                # Ahead of adapt(): a client may stop reading at the terminal frame it yields.
+                if isinstance(event, dict) and "result" in event:
+                    self._emit_agent_metrics(event["result"])
+                for agui_event in adapt(event, state, cfg):
+                    # Events produced off the model stream (suggestion interactions the response
+                    # hook built as the final message was assembled) must ride BEFORE the terminal —
+                    # drain state.side_events just ahead of RUN_FINISHED so the chips arrive with
+                    # the response, not after the run closed. The hook fills side_events on the
+                    # final model call, which precedes this terminal event, so they are ready here.
+                    # Each side event is already a wire-ready model that to_a2a_frames maps like any
+                    # content event.
+                    if isinstance(agui_event, RunFinishedEvent) and state.side_events:
+                        for side_event in state.side_events:
+                            for frame in to_a2a_frames(side_event, state):
+                                yield frame
+                        state.side_events.clear()
+                    for frame in to_a2a_frames(agui_event, state):
+                        yield frame
 
     def get_streaming_hook_providers(self, cfg: StreamingConfig) -> List[HookProvider]:
         """Persist each streamed turn back to Chat (the buffered path persists via its return

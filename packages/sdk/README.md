@@ -177,6 +177,15 @@ The `simple_cli_agent_core.py` entry point exposes the same option as `--concurr
 
 **Concurrency contract**: with streaming on, several users' turns run concurrently on one event loop. Tools and hooks must not keep per-request state in module-level or class-level mutable globals; use a `contextvars.ContextVar` or the per-request `ToolContext` / `invocation_state` instead.
 
+**One turn at a time for each user**: a user's buffered and streamed turns write one stored history, so the server never runs them at the same time. This needs no setting.
+
+- A `message/stream` request that arrives during a buffered turn of the same user waits for it, up to 50 seconds, and sends nothing meanwhile. If that turn still runs then, or if the user has another stream open, the stream ends with the error `Agent is already processing another request for this session.`
+- A buffered request that arrives during the user's stream is set aside and stays `PENDING` until the stream ends. Requests of other users go on, and the requests of one user keep their order. Within a second after the stream, the request runs, before the user's next stream and before every request on the queue, also one with a higher priority. Only while the worker runs another turn can more streams of the user go first.
+- A request submitted with `persist=False` stores nothing, so it waits for no stream. A tool in a streamed turn can wait for the reply to such a request only: any other request that it puts on the queue for the same user starts after the stream.
+- A turn that handles a platform notification has its own history, so it does not wait for a user's stream, nor the stream for it.
+- When a client leaves its stream, the next turn starts after the async tools of the old turn have ended (with `strands-agents` 1.71 or later). A synchronous tool runs to its end in its own thread.
+- This covers agents built on `AsyncBaseOrchestrator`. Another `StreamingCapable` agent that stores history must keep its streams apart from its buffered turns itself.
+
 **Factory requirement**: your agent factory must accept and forward `conversation_repository` and `memory_manager` (for example `def agent_factory(mcp_client, storage_dir, **kwargs)` passing both to `create_default_orchestrator`). The server checks this at startup.
 
 **Subagents**: an agent that inherits `StreamingCapable` can stream too (`simple_subagent_cli.py --concurrent-streaming` builds one). Two opt-in tools, added through `custom_tools`, use a subagent's stream:

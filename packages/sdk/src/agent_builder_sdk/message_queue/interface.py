@@ -201,6 +201,31 @@ class RequestQueue(ABC):
         """
         pass
 
+    async def set_aside(self, request_id: str) -> None:
+        """
+        Keep a dequeued request for later: it is PENDING again, and this queue object gives it
+        out by ``resume`` only. After a restart, ``dequeue`` returns it like any other.
+
+        Not abstract: in a queue without it, such a request keeps the status it got from
+        ``dequeue``, and a restart treats it like a request that was running.
+
+        Args:
+            request_id: Identifier of the dequeued request
+        """
+
+    async def resume(self, request_id: str) -> bool:
+        """
+        Start a request that was set aside. The check and the update must be one step for
+        every other change of its status.
+
+        Args:
+            request_id: Identifier of the request that was set aside
+
+        Returns:
+            True if the request is to be processed now, False if it is not PENDING any more
+        """
+        return True
+
     @abstractmethod
     async def peek(self) -> Optional[QueueRequest]:
         """

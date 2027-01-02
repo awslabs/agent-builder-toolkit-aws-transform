@@ -188,7 +188,10 @@ class AgentRuntimeServer(BaseServer):
                 ``StreamingConfig`` turns streaming on: streaming turns are served by per-user
                 agents (one Strands invocation per user at a time) over a dedicated shared MCP
                 client, so multiple users of one job can stream at once, with the config's
-                idle-TTL and emit toggles applied. The message/send path is unaffected either way.
+                idle-TTL and emit toggles applied. The queued (message/send) and the streamed turns
+                of one user of an ``AsyncBaseOrchestrator`` never run at the same time: a stream
+                waits up to 50 seconds for a queued turn, then ends with a busy error, and a queued
+                request waits for the stream.
 
                 ⚠️ CONCURRENCY CONTRACT (partner-facing): when streaming is on, N users' turns
                 run CONCURRENTLY on one event loop in a single process. Any tool or hook you
@@ -880,6 +883,13 @@ class AgentRuntimeServer(BaseServer):
             # through here, so the buffered path is unaffected.
             from strands import Agent as StrandsAgent
 
+            from agent_builder_sdk.orchestrator_strands.base_orchestrator import (
+                AsyncBaseOrchestrator,
+            )
+
+            if isinstance(agent, AsyncBaseOrchestrator):
+                # A request handler that replaced the SDK's own one may have no turns to share.
+                agent._conversation_turns = getattr(self.request_handler, "_conversation_turns", None)
             if isinstance(agent, StreamingCapable):
                 for hook in agent.get_streaming_hook_providers(streaming_config):
                     cast(StrandsAgent, agent).hooks.add_hook(hook)
