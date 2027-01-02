@@ -78,10 +78,12 @@ Fixed choices:
   asyncio.Event, sleeps for 1800 seconds and returns "imported 120 files". Its system prompt says:
   when a form is submitted, call run_import once.
 - The chat orchestrator, which the agent factory returns, has two custom tools, start_import and
-  history_check. start_import is async and has no arguments. It starts an asyncio task and keeps a
-  reference to it. The task calls the import orchestrator's process_message_async with a ProcessMessageRequest: the text "The user
-  submitted the upload form." and a ConversationContext with user_id=None, agent_instance_id=None
-  and an A2AContext with a new context_id. With neither ID the SDK runs it as a notification turn.
+  history_check. start_import is async and has no arguments. It starts an asyncio task with
+  context=contextvars.Context(), so that the import turn gets a context of its own, and keeps a
+  reference to the task. The task calls the import orchestrator's process_message_async with a
+  ProcessMessageRequest: the text "The user submitted the upload form." and a ConversationContext
+  with user_id=None, agent_instance_id=None and an A2AContext with a new context_id. With neither ID
+  the SDK runs it as a notification turn.
   The tool waits at most 90 seconds for the event and returns "import started", or raises an error.
 - history_check is a strands tool with @tool(context=True) that takes only tool_context. It calls a
   function history_line(messages) with tool_context.agent.messages, which are the messages that the
